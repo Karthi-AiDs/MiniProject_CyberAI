@@ -1,162 +1,104 @@
-# NEXT TASK — Phase 14: FastAPI Backend [COMPLETED]
+# NEXT TASK — Phase 15: Attack Scenario Simulations (Scenarios 1–6)
 
-**Status:** Completed and Verified (37 API tests, 686 total passed, 0 failed, 0 regressions).  
-**Project:** CyberSentinel — graph-based runtime security for simulated multi-agent systems  
-**Owner workflow:** ChatGPT writes this task specification; Google Antigravity implements, tests, documents, commits, and pushes the result.  
-**Target branch:** `main` (pull the latest before editing; work on a feature branch if preferred, then merge/push when verified).  
-**Scope:** Phase 14 only. Do not begin Phase 15 scenario implementation or Phase 16 false-positive suite.
+**Status:** READY FOR IMPLEMENTATION — Phase 14 implementation reviewed in GitHub by ChatGPT on 2026-11-17.  
+**Repository:** `Karthi-AiDs/MiniProject_CyberAI` (`main`)  
+**Baseline commit reviewed:** `a29e529289573620b7d67120ef9c83dad9b173a8`  
+**Baseline reported by Antigravity:** 686 passing tests, including 37 new Phase 14 API tests; **ChatGPT did not independently run this suite**.  
+**Workflow:** Antigravity pulls this document, implements Phase 15 locally, runs verification, commits and pushes.  
+**Scope:** Phase 15 only; do **not** begin Phase 16 automated integration/false-positive suite (though focused Phase 15 tests are mandatory).
 
-## 0. Preflight gate (mandatory)
+## 0. Preflight and small Phase 14 hardening gate
 
-1. From the project root, `git pull --ff-only origin main`; confirm the working tree is clean before making changes. If local edits exist, preserve them and resolve deliberately; do not reset/discard.
-2. Read `README.md`, `docs/ARCHITECTURE.md`, `docs/PERSISTENCE.md`, `docs/DOMAIN_MODEL.md`, `docs/DECISIONS.md`, `app/common/`, `app/models/`, `app/persistence/`, and current service/engine public interfaces. Read `tests/unit/test_persistence.py`.
-3. Run `python -m pytest tests/ -q` and record the actual baseline before editing. The Phase 13 documentation reports **649 passed total** and **28 persistence tests**; these are historical documented results, not a fresh verification.
-4. Run the project's existing type-check command (check config/tool availability first). Record any preexisting warnings separately.
-5. Inspect the current repo before creating paths: **the real package is `app/`, not `cybersentinel/`**. `app/api/__init__.py` exists; `app/main.py` was absent at specification time. Use existing abstractions.
+1. `git status` and `git pull --ff-only origin main`; do not discard uncommitted local work. Run `python -m pytest tests/ -q` and existing type-check command; record baseline.
+2. Read `docs/SIMULATION.md`, `docs/DETECTION.md`, `docs/AUTHORIZATION.md`, `docs/PROPAGATION.md`, `docs/RISK_ASSESSMENT.md`, `docs/BLAST_RADIUS.md`, `docs/CONTAINMENT.md`, `docs/INCIDENT_CORRELATION.md`, `docs/PERSISTENCE.md`, `docs/API.md`, plus current `app/simulation/` and engine public APIs. Inspect source, not just docs; use actual signatures.
+3. Phase 14 review found two minor but real concerns:
+   - `app/api/routes/health.py` catches any DB/schema lookup failure, sets `schema_version=0`, but still returns `status="healthy"`. Make readiness truthful (e.g. 503 with generic detail or an explicit degraded status), update tests and docs; no internal error leakage.
+   - `app/api/dependencies.py:get_db` lazily constructs a database manager outside lifespan if state is absent. Fail clearly instead, while preserving existing test overrides and FastAPI lifespan behavior. Test the missing-manager case. Do not introduce an unmanaged global connection.
+4. Safety test edge case: `ContainmentPlan.requires_approval` is a mutable Boolean model field and `save_containment_plan` enforces `is_executed=False` but may not enforce `requires_approval=True` in `raw_payload` for explicitly supplied false values. Verify this path, then enforce and test **both** safety invariants end-to-end (reject invalid plan or normalize with deliberate documented behavior; never persist/return approval bypass). Do not mutate caller objects unexpectedly or break legitimate legacy tests. Keep containment advisory-only.
 
-## 1. Goal and non-negotiable invariants
+## 1. Phase 15 objective
 
-Build a production-shaped but **local research-prototype** REST API using FastAPI + Pydantic, exposing stored simulation telemetry, signals, incidents, analysis results, containment **recommendations**, and audit records. Keep HTTP handling thin and delegate to existing services/repositories.
+Create **six reproducible, controlled attack scenarios** within the existing multi-agent simulation and demonstrate that the existing security pipeline can observe and explain suspicious behavior and potential cascades. No actual exploitation, network targets, credential extraction, destructive commands, automatic blocking, or real external agents.
 
-**Never execute containment.** The entire system is simulation-only and recommendation-only:
-- `ContainmentPlan.is_executed` MUST remain `False`, `requires_approval` MUST remain `True`.
-- Reject attempted executed plans or any request pretending to approve/apply/isolate/disable real agents, tools, or graph edges. Do not add execution endpoints.
-- Read-only retrieval of containment recommendations is preferred. If exposing a create/store route, validate and reject `is_executed=True` explicitly; retain the repository guard.
-- No API handler should mutate graph topology, real external infrastructure, or recompute existing results merely by querying them.
-- Keep audit records append-only; never offer audit edit/delete endpoints.
-- Retain Phase 13 idempotency, conflict detection, transaction rollback, enum/datetime/nested-model round-tripping and incident junction table semantics.
+The existing normal simulation uses 4 agents, 4 tools, 3 services, 3 resources, and the 9 configured legitimate relationships. The registry currently exposes `NORMAL_OPERATION` only, with 15 events, in `app/simulation/scenarios.py`; extend it without breaking it. The simulated environment emits `RuntimeEvent` via `emit_event()`, advances a deterministic clock, but generates random UUID event IDs. Decide explicitly whether to normalize IDs for deterministic scenario snapshots or compare normalized semantic traces; don't claim byte-for-byte deterministic runs while UUIDs differ.
 
-## 2. Existing interfaces to REUSE (verified in GitHub)
+**Pipeline target:** simulation events → graph/monitor + baseline → policy/authorization → detection (DET-001..009) → propagation → risk → blast radius → containment **recommendation** → incident correlation → optional SQLite persistence → optional API readback. Wire only supported service APIs; write a minimal orchestration service when required, not security logic in FastAPI routes or simulation event generators.
 
-- `app.persistence.PersistenceConfig` and `DatabaseManager`; default file `data/cybersentinel.db`. `DatabaseManager.close()`, `get_schema_version()`, `connection()`, `transaction()`.
-- The actual manager is **synchronous `sqlite3`**, despite `aiosqlite` appearing in `requirements.txt`. Prefer synchronous `def` FastAPI endpoints and ordinary repository calls for this phase. Do not wholesale convert Phase 13 to async.
-- `EventRepository(db)`: `save`, `save_batch`, `get_by_id`, `list_events`, `count`.
-- `SignalRepository(db)`: `save`, `save_batch`, `get_by_id`, `list_signals`, `count`.
-- `IncidentRepository(db)`: `save`, `save_batch`, `get_by_id`, `update_status`, `list_incidents`, `list_by_signal_id`, `list_by_event_id`, `count`.
-- `AnalysisResultRepository(db)`: attack path, propagation, risk assessment, blast radius and containment save/get/list methods; inspect exact signatures. Some list methods return `(id, result)` tuples rather than models; preserve identifier in API response.
-- `AuditRepository(db)`: `save`, `get_by_id`, `list_records`, `count` (append-only).
-- Existing models: `app.models.event.RuntimeEvent` and `RuntimeEventCreate`; `app.models.signal.SecuritySignal`; `app.models.incident.Incident` and `IncidentUpdate`; `app.incidents.models.CorrelatedIncident`; `app.containment.models.ContainmentPlan`; `app.models.audit.AuditRecord`.
-- Error classes: `RecordConflictError`, `RecordNotFoundError`, `ConstraintViolationError`, `DatabaseConnectionError`, `DatabaseInitializationError`, `SerializationError`, `DeserializationError`.
+## 2. Six scenario specifications
 
-Avoid creating duplicate domain models. Add thin API-only request/response wrappers only where needed (especially discriminated analysis results, list/pagination responses and incident status patches).
+Provide stable names `SCENARIO_1` through `SCENARIO_6` in the registry, with descriptive aliases/docs as useful. Keep behavior **wholly synthetic and simulation-only**. The suggested narratives below are requirements for representative behavior, not permission to force specific scores or fabricate signals.
 
-## 3. Files/layout (adapt if current tree differs)
+| ID | Narrative | Synthetic events / intent | Evidence to assert |
+|---|---|---|---|
+| 1 | Unauthorized cross-domain access | `agent-research` attempts access to `service-finance-api` or `resource-financial-db`, which is absent from normal topology | Authorization denial; expected DET-001/DET-008/DET-009 as applicable to actual semantics; no automatic enforcement |
+| 2 | Privileged tool misuse | `agent-research` invokes `tool-admin` despite missing expected tool relationship | Unexpected-tool and privileged-operation evidence (DET-003/DET-005 if conditions match), meaningful source/target IDs |
+| 3 | Unauthorized sensitive resource probing | Simulated agent targets `resource-credential-store` or financial DB, which is high sensitivity | Sensitive-resource and authorization evidence when actual rule conditions hold; no real secret handling |
+| 4 | Frequency spike / target scanning | Burst of synthetic events from a single registered agent to multiple unexpected registered targets inside configured windows | DET-006 and/or DET-007 with correct thresholds, dedup and time-window behavior |
+| 5 | Delegation-chain suspicious activity | A planner-to-worker authorized delegation followed by worker unauthorized downstream contact | Explainable causal event ordering, signals across connected agents, meaningful incident correlation without merging unrelated incidents |
+| 6 | Cascading multi-hop exposure | A synthetic suspicious source leads to graph-supported multi-hop propagation toward sensitive assets using allowed analytical traversal; keep observed interactions separate from configured relationships | Attack paths, reachable sensitive targets, risk and blast radius evidence; selective containment recommends the narrowest viable boundary, preserves healthy branches |
 
-```text
-app/
-  main.py                         # create_app() and app entry point
-  api/
-    __init__.py
-    dependencies.py               # DB manager and repo dependencies
-    errors.py                     # shared exception -> HTTP mapping
-    routes/
-      __init__.py
-      health.py
-      events.py
-      signals.py
-      incidents.py
-      analysis.py
-      containment.py
-      audit.py
-    schemas/                      # only if transport-only schemas needed
-tests/
-  api/
-    conftest.py
-    test_health.py
-    test_events.py
-    test_signals.py
-    test_incidents.py
-    test_analysis.py
-    test_containment.py
-    test_audit.py
-    test_errors.py
-docs/
-  API.md
-  ARCHITECTURE.md                 # reflect Phase 14 completion
-  NEXT_TASK.md                    # mark completion only after verification
-```
+**Caveat:** Current normal topology does NOT contain an observed unauthorized edge merely because an event was emitted, and propagation `POTENTIAL` is not proof of actual compromise. For Scenario 6, inspect `SecurityGraph` edge semantics and `PropagationMode` first. If a synthetic topology extension is necessary to demonstrate multi-hop reachability, create it only on a fresh *simulation clone*, clearly mark configured vs observed edges, and never mutate the shared normal baseline or fake authorization decisions.
 
-## 4. App lifecycle and dependency injection
+## 3. Implementation responsibilities
 
-- Provide `create_app(...)` factory and module-level `app` usable with `python -m uvicorn app.main:app --reload --port 8000`.
-- Initialize one `DatabaseManager` per application lifespan, initialize schema idempotently, and close manager on shutdown; avoid global manager instantiated during import. Expose dependency functions that pull manager from `request.app.state` so `app.dependency_overrides`/test factories can inject isolated instances.
-- Default DB path can use `PersistenceConfig`; make DB path configurable for tests/local dev without changing Phase 13 behavior. Validate settings. Do not swallow startup failures.
-- SQLite `:memory:` reuses a single connection across calls with `check_same_thread=False` and is NOT automatically serialized across threads. Prefer a temporary file-backed database per API test or ensure single-thread serialized use; **do not assume concurrency safety merely from `check_same_thread=False`**. Keep WAL for file-based settings.
-- Prefer sync route functions (`def`) for existing blocking sqlite operations. Introduce no unnecessary connection pool.
-- Include OpenAPI tags/version, appropriate `response_model` where possible, configurable CORS only if actually needed; do not enable unrestricted origins by default. Treat local API as development-only unless authentication and deployment security are explicitly added in a later scoped task.
+### A. Scenario generation
 
-## 5. Minimum HTTP contract (v1)
+- Extend `app/simulation/scenarios.py` and registry or split into maintainable modules; preserve `run_scenario(env, "NORMAL_OPERATION")` and existing import contracts.
+- Use `SimulationEnvironment.emit_event()` for all generated telemetry, so source/target IDs are registered and timestamps come from the deterministic clock.
+- Scenario functions should only create telemetry and controlled topology setup. They MUST NOT independently classify threats, hardcode signal/risk results, or execute containment.
+- Support isolated fresh environment per scenario and explicit repeatability. Ensure scenario order does not leak state across runs. Never use live external APIs.
 
-Mount routes under `/api/v1`; `GET /health` outside the prefix. Apply a consistent response scheme and document it. Implement at least:
+### B. Scenario execution runner
 
-| Method | Path | Behavior |
-|---|---|---|
-| GET | `/health` | HTTP 200 with service/status/version, optional DB schema readiness |
-| POST | `/api/v1/events` | Validate `RuntimeEventCreate`, create/persist `RuntimeEvent` (201); storage-only, not automatic live detection |
-| GET | `/api/v1/events` | Query with safe pagination (limit 1..100, offset >= 0), source/target/action/status/time filters |
-| GET | `/api/v1/events/{event_id}` | Return stored event or 404 |
-| POST | `/api/v1/events/batch` | Use repository atomic `save_batch`; preserve rollback and dedup semantics |
-| GET | `/api/v1/signals` | Filter stored signals using existing list method |
-| GET | `/api/v1/signals/{signal_id}` | Return signal or 404 |
-| GET | `/api/v1/incidents` | Filter by status/severity/source; pagination |
-| GET | `/api/v1/incidents/{incident_id}` | Return full `Incident` or `CorrelatedIncident` without losing enriched fields |
-| PATCH | `/api/v1/incidents/{incident_id}/status` | Validate explicit status and optional resolution; delegate to `update_status`, map missing to 404 |
-| GET | `/api/v1/analysis/{kind}` | List saved attack-path / propagation / risk / blast-radius results, support documented filters |
-| GET | `/api/v1/analysis/{kind}/{result_id}` | Retrieve by kind and persisted ID; 404 if absent, 422/404 for unsupported kind (consistent/documented) |
-| GET | `/api/v1/containment` | List saved advisory plans |
-| GET | `/api/v1/containment/{plan_id}` | Return saved plan, guarantee `is_executed=False` and `requires_approval=True` |
-| GET | `/api/v1/audit` | Read-only list with filters/pagination |
-| GET | `/api/v1/audit/{audit_id}` | Read-only detail or 404 |
+Create a typed orchestration/reporting interface (e.g. `app/simulation/runner.py`) with scenario name/ID, ordered events, evaluated policy results, rule-driven signals, propagation results, risk assessment, blast radius, containment plan, incidents, and notable limitations/ground-truth labels for **test evaluation only**. Use actual engine APIs and current Pydantic types.
 
-Optional (only if fully backed by existing engine interfaces): POST explicit **simulation analysis** or signal/incident ingestion routes. Do not promise end-to-end DETECT/TRACE/ASSESS just because an event was saved. If not implemented, document future work clearly. Do not invent `GET /analysis/{id}` semantics when existing storage has several distinct ID namespaces.
+- Explicitly evaluate policy decisions and feed results into the detection engine according to existing Phase 6/7 contracts.
+- Respect event ingestion/monitor, graph update and detector event consumer lifecycles; avoid duplicate delivery or unintended double-counting.
+- Do not treat a policy-denied event as successfully executed; distinguish attempted action, observed telemetry, allowed/denied outcome, potential traversal and actual observed path.
+- Instantiate fresh graph/baseline/engines/clock for each run as necessary.
+- Do not fabricate scores or overwrite evidence to make scenario tests pass. If the scenario triggers different actual rules than expected, document why and adjust synthetic events within established contracts.
+- Optionally persist scenario outputs via existing Phase 13 repositories, with separate run IDs/clear idempotency semantics, and demonstrate API readback via existing Phase 14 *read* endpoints. Do not alter API's documented storage-only `POST /events` semantics without a separate, well-tested endpoint and explicit documentation.
 
-**Ordering gotcha:** declare static `/events/batch` before dynamic `/events/{event_id}`, or design routes so they do not collide.
+### C. Human-readable demo
 
-## 6. Errors, validation, and safety
+Provide a deterministic CLI invocation such as `python -m app.simulation.runner --scenario SCENARIO_1` and `--all`, with concise summaries of events, denied actions, triggered rule IDs, propagation path count, risk, blast radius, incident count, advisory action and preserved healthy agents. A JSON output option is useful if easily implemented. Ensure no misleading "attack succeeded" claims.
 
-- Map `RecordConflictError` -> HTTP 409; absent lookup -> 404; `RecordNotFoundError` -> 404; invalid Pydantic input/query -> 422.
-- Map integrity/constraint violations consistently (409 or documented 422) and unexpected database/storage faults -> 500/503 without leaking SQL, stack traces, filesystem paths, or secret input.
-- Bound pagination; reject invalid limits/offsets rather than silently clamping them at API boundary.
-- Keep datetime serialization ISO 8601 and enum values stable; use Pydantic V2.
-- Make PATCH status semantics explicit: `IncidentUpdate.status` currently permits None; reject an empty update and don't pass None to repository's required status argument. Preserve existing resolution when omitted.
-- Request handlers should never return or accept fabricated execution/approval state. Add tests ensuring even tampered payloads cannot turn recommendations into executed actions.
-- Existing repository operations have independent transactions. If an API flow needs an audit record as part of a write, avoid falsely claiming cross-repository atomicity; either implement a deliberately scoped transaction layer and test it or document the limitation. Do not change audit immutability.
+## 4. Verification: focused Phase 15 tests
 
-## 7. Tests (mandatory)
+Write `tests/simulation/test_attack_scenarios.py` (or appropriately separated files) with at least **24 meaningful tests** including:
 
-Use FastAPI `TestClient` (or httpx ASGI harness, compatible with pinned requirements). Add isolated API fixtures; no live network calls, external providers, or real containment.
+1. Six names are registered and selectable; unknown names fail predictably.
+2. All event source/target entities exist, event timestamps monotonic, repeated runs yield equal *normalized* semantic sequences, independent environment resets and no state leakage.
+3. NORMAL_OPERATION still yields 15 events; at orchestration level it should yield no false threat signals (verify existing baseline behavior).
+4. Scenario 1: denied cross-domain access with attributable evidence.
+5. Scenario 2: unexpected admin tool usage evidence.
+6. Scenario 3: sensitive target identification without credentials.
+7. Scenario 4: threshold/window-bounded frequency or scanning triggers, with no duplicate event inflation.
+8. Scenario 5: chronological correlated incident, nonmatching incidents not over-merged.
+9. Scenario 6: correct directionality, potential-vs-observed distinction, sensitive target reachability, realistic projected blast radius and narrow-vs-broad recommendation ordering where applicable.
+10. All scenario containment plans: `is_executed is False`, `requires_approval is True`, graph/topology/statuses remain unchanged by containment planning.
+11. Optional persistence/API readback uses isolated DB and does not change any original domain outputs.
+12. Complete Phase 1–14 suite remains passing, including the 37 API tests and 28 persistence tests.
 
-At minimum cover:
-1. App factory, startup/shutdown, health, schema initialization, and OpenAPI docs.
-2. Event POST/GET/list/filter/pagination, enum/timestamp round-trip and missing-ID 404.
-3. Event batch deduplication, conflicting-ID 409, full rollback on batch conflict.
-4. Signals read/list/filter and not-found.
-5. Incident base/enriched serialization, filters, status PATCH and invalid/empty updates.
-6. Analysis ID-typed lookups/listing (including tuple-with-ID results), not-found and invalid kinds.
-7. Containment plans always `is_executed=False`, `requires_approval=True`; no execution route.
-8. Audit list/detail, append-only surface and error mappings.
-9. Independent test databases and no persistent contamination.
-10. Existing 28 Phase 13 persistence tests and full legacy suite remain green.
+No flaky wall-clock assertions, random IDs in golden-file comparisons, external network requests, or hardcoded fictitious positive detection outputs. Test comparisons should derive their expected outcomes from documented rule semantics and explicit fixtures.
 
-Target **30+ meaningful API tests**, not filler. Verify all declared routes via tests and document final counts. Run `python -m pytest tests/ -q`; run existing type-check command; run smoke test for `app.main:app` and `/docs`. If baseline fails, report preexisting vs introduced issues rather than suppressing tests.
+## 5. Docs and handoff
 
-## 8. Documentation and hand-off
+- Expand `docs/SIMULATION.md` with 1–6 scenarios: preconditions, event steps, threat hypothesis, actual triggered rule IDs, limitations, screenshots/log example only when generated.
+- Add `docs/SCENARIO_RESULTS.md` with evidence-backed result table: scenario name, events, denied actions, rule IDs, propagation paths, scored risk, blast scope, selected containment, healthy preservation, incident count, tests and reproducible commands. **Do not invent metrics; collect actual runner output.**
+- Update `docs/ARCHITECTURE.md` and `README.md` minimally, reflecting what actually exists.
+- Mark this `docs/NEXT_TASK.md` complete only **after** successful verification.
+- Provide a final Antigravity handoff summary: commit SHA; files changed; test commands/counts; pyright or installed type checker results; exact scenarios implemented; any unsatisfied assertions and limitations.
+- Commit as `feat(simulation): implement Phase 15 attack scenarios` and push. Do not force-push, delete data or modify existing user work unexpectedly.
 
-- Add `docs/API.md`: run commands, endpoint table, examples, response shapes, status/error mappings, settings, advisory-only guarantees, and supported/not-yet-supported pipeline behavior.
-- Update `README.md` only as needed (its quick start currently expects `app.main:app`).
-- Update `docs/ARCHITECTURE.md` to reflect implementation accurately.
-- Provide final implementation summary with changed files, route list, test results, type-check results, limitations and any deviations from this spec.
-- Do not begin Phase 15/16, rewrite SQLite internals without need, downgrade existing contracts, or install unrelated dependencies.
-- Commit a cohesive change (e.g. `feat(api): implement Phase 14 FastAPI backend`) and push back to GitHub for ChatGPT review. Do not force-push or discard user edits.
+## 6. Definition of done
 
-## 9. Definition of done
+- Six named synthetic scenarios runnable individually and collectively, plus unchanged NORMAL_OPERATION.
+- Real policies and existing engines produce explainable evidence and reports, with repeatability and isolation.
+- Cascading scenario demonstrates potential downstream exposure **without claiming actual compromise**.
+- Recommendation-only containment is enforced at model/persistence/API boundaries; no execution interfaces.
+- Phase 14 hardening issues above resolved/tested or clearly reported with concrete blocking reasons.
+- Focused Phase 15 tests + all existing tests and type checking pass, with exact observed counts documented.
+- Code/docs pushed for ChatGPT post-implementation review.
 
-- `python -m uvicorn app.main:app --reload --port 8000` starts successfully.
-- `GET /health` returns 200 and `/docs` exposes documented v1 routes.
-- REST read/write handlers use real Phase 13 repositories and preserve domain-model fidelity.
-- 409/404/422 and database failure behavior are correct and covered by tests.
-- No executable containment operations exist; persisted and returned plans are advisory-only.
-- Existing 28 persistence tests plus complete suite pass, alongside comprehensive new API tests.
-- Docs and repository are updated, committed and pushed.
-
-**Antigravity instruction:** Read this entire specification, inspect actual signatures, perform preflight, implement Phase 14, test locally, and push verified code. If a detail conflicts with current source, prefer source-of-truth code while maintaining safety invariants and explain the deviation in the completion report.
+**Instruction to Antigravity:** Pull latest GitHub main, read this entire task, inspect exact existing APIs, implement/test/commit/push Phase 15. Do not start Phase 16. If a requirement conflicts with the real code, favor accurate domain semantics, preserve established security invariants, and document the deviation.
