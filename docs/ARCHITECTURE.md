@@ -43,7 +43,9 @@ Phase 13 — SQLite Persistence (Completed)
         ↓
 Reliable Telemetry, Alert, Incident & Analytical Result Storage Across Restarts
         ↓
-Phase 14 — FastAPI Backend (planned)
+Phase 14 — FastAPI Backend (Completed)
+        ↓
+Thin REST API Exposing Telemetry, Signals, Incidents, Findings & Advisory Containment
         ↓
 Phase 15 — Attack Scenario Simulations (planned)
         ↓
@@ -177,9 +179,14 @@ Preserves domain boundaries without recalculating analysis results or automatica
 Supports thread-safe file databases and isolated `:memory:` configurations.
 See [docs/PERSISTENCE.md](PERSISTENCE.md) for full details.
 
-### API (`api/`)
-FastAPI endpoints exposing backend capabilities.
-Controllers validate input and delegate to services.
+### API (`api/`, `main.py`) [Phase 14 — Completed]
+FastAPI REST endpoints exposing stored simulation telemetry, detection signals,
+correlated incidents, cross-phase analysis results (propagation, risk, blast radius),
+advisory containment recommendations, and append-only audit records.
+Controllers validate input with Pydantic and delegate strictly to Phase 13 repositories.
+Enforces strictly non-executable containment (`is_executed = False`, `requires_approval = True`).
+Provides interactive OpenAPI documentation at `/docs`.
+See [docs/API.md](API.md) for full details.
 
 ### Simulation (`simulation/`)
 Deterministic multi-agent environment with controllable simulation clock.
