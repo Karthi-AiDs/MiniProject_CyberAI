@@ -732,6 +732,16 @@ class TestCrossPhaseAnalysisPersistence:
             repo.save_containment_plan(executed_plan)
         assert "recommendation-only" in str(exc.value).lower()
 
+        # Attempting to persist a plan that does not require approval must fail
+        unapproved_plan = ContainmentPlan(
+            plan_id="plan-unapproved-invalid",
+            source_id="agent-research",
+            requires_approval=False,  # VIOLATION
+        )
+        with pytest.raises(ValueError) as exc2:
+            repo.save_containment_plan(unapproved_plan)
+        assert "approval" in str(exc2.value).lower() or "recommendation-only" in str(exc2.value).lower()
+
 
 # =============================================================================
 # 6. Audit Trail Persistence

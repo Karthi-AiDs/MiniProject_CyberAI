@@ -451,6 +451,10 @@ class AnalysisResultRepository(BaseRepository):
             raise ValueError(
                 "Containment plans cannot be persisted as executed. CyberSentinel is recommendation-only."
             )
+        if not plan.requires_approval:
+            raise ValueError(
+                "Containment plans must require approval. CyberSentinel is recommendation-only."
+            )
 
         raw_payload = self._serialize(plan)
         iso_timestamp = self._to_iso(plan.timestamp)
@@ -472,6 +476,7 @@ class AnalysisResultRepository(BaseRepository):
                     loaded = self._deserialize(ContainmentPlan, existing_payload)
                     # Re-verify safety invariant upon loading
                     loaded.is_executed = False
+                    loaded.requires_approval = True
                     return loaded
                 raise RecordConflictError(
                     f"ContainmentPlan with plan_id '{plan.plan_id}' already exists with conflicting data."
@@ -500,10 +505,11 @@ class AnalysisResultRepository(BaseRepository):
             )
         loaded = self._deserialize(ContainmentPlan, raw_payload)
         loaded.is_executed = False
+        loaded.requires_approval = True
         return loaded
 
     def get_containment_plan(self, plan_id: str) -> ContainmentPlan | None:
-        """Retrieve a ContainmentPlan by plan_id. Enforces is_executed=False."""
+        """Retrieve a ContainmentPlan by plan_id. Enforces is_executed=False and requires_approval=True."""
         with self.db.connection() as conn:
             cursor = conn.cursor()
             try:
@@ -516,6 +522,7 @@ class AnalysisResultRepository(BaseRepository):
                     return None
                 loaded = self._deserialize(ContainmentPlan, row["raw_payload"])
                 loaded.is_executed = False
+                loaded.requires_approval = True
                 return loaded
             finally:
                 cursor.close()
@@ -526,7 +533,7 @@ class AnalysisResultRepository(BaseRepository):
         status: str | None = None,
         limit: int = 100,
     ) -> list[ContainmentPlan]:
-        """List containment plans matching filters."""
+        """List containment plans matching filters. Enforces is_executed=False and requires_approval=True."""
         conditions: list[str] = []
         params: list[object] = []
         if source_id:
@@ -549,6 +556,7 @@ class AnalysisResultRepository(BaseRepository):
                 for r in rows:
                     plan = self._deserialize(ContainmentPlan, r["raw_payload"])
                     plan.is_executed = False
+                    plan.requires_approval = True
                     plans.append(plan)
                 return plans
             finally:

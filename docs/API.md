@@ -44,7 +44,7 @@ python -m uvicorn app.main:app --reload --port 8000
 ### System Health
 | Method | Path | Status | Description |
 |---|---|---|---|
-| `GET` | `/health` | 200 | Service status, version, and database schema readiness |
+| `GET` | `/health` | 200, 503 | Service status, version, and database schema readiness (503 if unready) |
 
 ### Runtime Events
 | Method | Path | Status | Description |

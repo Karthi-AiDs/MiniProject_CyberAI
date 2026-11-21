@@ -47,9 +47,11 @@ Phase 14 — FastAPI Backend (Completed)
         ↓
 Thin REST API Exposing Telemetry, Signals, Incidents, Findings & Advisory Containment
         ↓
-Phase 15 — Attack Scenario Simulations (planned)
+Phase 15 — Attack Scenario Simulations (Completed)
         ↓
-FastAPI / Dashboard
+Reproducible Scenarios 1–6 + Orchestration Runner CLI + Evidence Validation
+        ↓
+Phase 16 — Automated Integration & False-Positive Suite (planned)
 ```
 
 ## Conceptual Architecture
@@ -188,13 +190,16 @@ Enforces strictly non-executable containment (`is_executed = False`, `requires_a
 Provides interactive OpenAPI documentation at `/docs`.
 See [docs/API.md](API.md) for full details.
 
-### Simulation (`simulation/`)
-Deterministic multi-agent environment with controllable simulation clock.
-Components: 4 agents, 4 tools, 3 services, 3 resources with fixed IDs.
-Normal topology: 9 legitimate relationships forming 3 workflow pipelines.
-NORMAL_OPERATION scenario generates 15 deterministic RuntimeEvent objects.
-Attack scenarios will be added in later phases.
-See [docs/SIMULATION.md](SIMULATION.md) for full details.
+### Simulation (`simulation/`) [Phase 15 — Completed]
+Deterministic multi-agent environment with controllable simulation clock and synthetic attack scenarios.
+Components: 4 agents, 4 tools, 3 services, 3 resources with deterministic IDs.
+Normal topology: 9 legitimate relationships forming baseline workflows (`NORMAL_OPERATION`, 15 events).
+Six synthetic attack scenarios (`SCENARIO_1` through `SCENARIO_6`) exercise cross-domain access,
+privileged tool misuse, sensitive resource probing, frequency bursts, delegation chains, and cascading exposure.
+Scenario execution runner (`app/simulation/runner.py`) provides typed orchestration and CLI tools
+for executing end-to-end telemetry through policy, detection, propagation, risk, blast radius,
+selective advisory containment, and incident correlation.
+See [docs/SIMULATION.md](SIMULATION.md) and [docs/SCENARIO_RESULTS.md](SCENARIO_RESULTS.md) for full details.
 
 ## Security Boundaries
 

@@ -5,7 +5,7 @@ FastAPI dependency injection providers for the database manager and repositories
 Enables clean test-time overrides and decouples HTTP route handlers from storage implementations.
 """
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 
 from app.persistence.config import PersistenceConfig
 from app.persistence.database import DatabaseManager
@@ -19,13 +19,14 @@ from app.persistence.repositories.signal_repo import SignalRepository
 def get_db(request: Request) -> DatabaseManager:
     """Retrieve the application-wide DatabaseManager from app state.
 
-    Falls back to a default manager if not yet set in state.
+    Raises HTTP 503 if the database manager is not initialized in application state.
     """
-    if hasattr(request.app.state, "db_manager") and request.app.state.db_manager is not None:
-        return request.app.state.db_manager
-    # Fallback instantiation
-    manager = DatabaseManager(PersistenceConfig())
-    request.app.state.db_manager = manager
+    manager = getattr(request.app.state, "db_manager", None)
+    if manager is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database service is uninitialized or unavailable.",
+        )
     return manager
 
 

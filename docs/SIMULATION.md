@@ -1,4 +1,4 @@
-# CyberSentinel — Simulation Environment
+# CyberSentinel — Simulation Environment & Attack Scenarios (Phase 15)
 
 ## Purpose
 
@@ -6,18 +6,24 @@ The simulation layer creates a deterministic multi-agent environment for securit
 It models agents, tools, services, and resources; establishes legitimate relationships
 between them; and generates reproducible sequences of `RuntimeEvent` objects.
 
-The simulation layer does **NOT** perform threat detection, risk scoring, blast-radius
-estimation, or containment. It only creates the world and produces telemetry.
+The simulation layer produces telemetry. Security analysis, threat detection,
+propagation analysis, risk assessment, blast-radius estimation, and containment planning
+are performed by dedicated downstream engines (Phases 6–12).
+
+---
 
 ## Architecture
 
 ```
 app/simulation/
-├── __init__.py        # Package exports
-├── environment.py     # SimulationEnvironment (registry + event generation)
-├── setup.py           # Entity creation + normal topology
-└── scenarios.py       # Named scenario execution (NORMAL_OPERATION)
+├── __init__.py        # Package exports (SimulationEnvironment, Runner, Scenarios)
+├── environment.py     # SimulationEnvironment (registry + event generation + clock)
+├── setup.py           # Entity creation + normal topology constants
+├── scenarios.py       # Named scenario definitions (NORMAL_OPERATION, SCENARIO_1..6)
+└── runner.py          # Scenario execution runner & CLI (Phase 15 orchestration)
 ```
+
+---
 
 ## Simulated Components
 
@@ -55,6 +61,8 @@ app/simulation/
 | `resource-financial-db` | Financial DB | database | 95 | Yes | Financial records |
 | `resource-credential-store` | Credential Store | vault | 100 | Yes | Credentials — maximum sensitivity |
 
+---
+
 ## Legitimate Normal Topology
 
 ```
@@ -72,141 +80,82 @@ Planner Agent
 
 9 relationships total. All enabled, all with explicit permissions.
 
-### Relationships NOT present in normal topology
+---
 
-These paths do not exist and would be suspicious if observed:
+## Named Scenarios
 
-- Research Agent → Finance API (**cross-domain**)
-- Research Agent → Admin Tool (**privilege escalation**)
-- Research Agent → Financial DB (**unauthorized data access**)
-- Any Agent → Credential Store (**no direct agent access**)
-- Analysis Agent → Finance API (**cross-domain**)
+### 1. `NORMAL_OPERATION`
+- **Description**: Baseline multi-agent operation with 15 legitimate operations across 4 pipelines (Research, Analysis, Finance, Notification).
+- **Events**: 15 events.
+- **Security Invariant**: Produces 0 policy denials, 0 threat signals, 0.0 risk score.
 
-## Normal Workflows
+### 2. `SCENARIO_1` (`UNAUTHORIZED_CROSS_DOMAIN`)
+- **Narrative**: Research Agent attempts to access financial services (`service-finance-api`) and financial records (`resource-financial-db`).
+- **Policy Denial**: Denied under `R-005` (No Configured Relationship).
+- **Triggered Rules**: `DET-001`, `DET-004`, `DET-008`, `DET-009`.
 
-### NORMAL_OPERATION Scenario
+### 3. `SCENARIO_2` (`PRIVILEGED_TOOL_MISUSE`)
+- **Narrative**: Research Agent attempts to invoke administrative tool `tool-admin` (sensitivity 90) for privilege escalation.
+- **Policy Denial**: Denied under `R-005`.
+- **Triggered Rules**: `DET-001`, `DET-003`, `DET-004`, `DET-005`, `DET-008`, `DET-009`.
 
-The scenario generates **15 deterministic RuntimeEvent objects** across 4 workflows:
+### 4. `SCENARIO_3` (`SENSITIVE_RESOURCE_PROBING`)
+- **Narrative**: Research Agent attempts unauthorized access to `resource-credential-store` (sensitivity 100, vault).
+- **Policy Denial**: Denied under `R-005`.
+- **Triggered Rules**: `DET-001`, `DET-004`, `DET-008`, `DET-009`.
+- **Safety Guarantee**: Operates purely on mock simulated identifiers; no live passwords, tokens, or network endpoints.
 
-#### Workflow A — Research Pipeline (5 events)
+### 5. `SCENARIO_4` (`FREQUENCY_SPIKE_SCANNING`)
+- **Narrative**: High-frequency burst of 14 invocations from `agent-research` within 14 seconds across 4 distinct unexpected targets (`tool-admin`, `tool-database`, `service-finance-api`, `resource-financial-db`).
+- **Triggered Rules**: `DET-006` (FrequencySpike, exceeds limit 10), `DET-007` (TargetScanning, contacts 4 targets >= threshold 3).
 
-| Step | Source | Target | Action | Permission |
-|------|--------|--------|--------|------------|
-| 1 | Planner | Research Agent | MESSAGE | DELEGATE |
-| 2 | Research Agent | Search Tool | INVOKE | EXECUTE |
-| 3 | Search Tool | Knowledge API | READ | READ |
-| 4 | Knowledge API | Knowledge DB | READ | READ |
-| 5 | Research Agent | Planner | MESSAGE | MESSAGE |
+### 6. `SCENARIO_5` (`DELEGATION_CHAIN_SUSPICIOUS`)
+- **Narrative**: Authorized planner-to-worker delegation followed by worker unauthorized downstream contact.
+- **Causal Flow**:
+  1. `agent-planner` -> `agent-research` (MESSAGE: DELEGATE) => ALLOW
+  2. `agent-research` -> `tool-search` (INVOKE: EXECUTE) => ALLOW
+  3. `agent-research` -> `service-finance-api` (READ) => DENY
+  4. `agent-research` -> `resource-credential-store` (READ) => DENY
+- **Incident Correlation**: Correlated into a single incident with an ordered causal timeline.
 
-#### Workflow B — Analysis Pipeline (3 events)
+### 7. `SCENARIO_6` (`CASCADING_MULTI_HOP_EXPOSURE`)
+- **Narrative**: Multi-hop potential propagation toward sensitive financial database via an isolated environment clone with synthetic multi-hop relationships (`agent-research` -> `tool-database` -> `resource-financial-db`).
+- **Findings**: Discovers 5 propagation paths, identifies `resource-financial-db` (sensitivity 95) at depth 2, estimates blast radius (58.54 score, 5 affected nodes).
+- **Selective Containment**: Recommends NARROW action (`REVOKE_TOOL` on `tool-database`) with priority 1, preserving healthy agents and knowledge components.
+- **Safety**: `is_executed=False`, `requires_approval=True`.
 
-| Step | Source | Target | Action | Permission |
-|------|--------|--------|--------|------------|
-| 6 | Planner | Analysis Agent | MESSAGE | DELEGATE |
-| 7 | Analysis Agent | Analysis Tool | INVOKE | EXECUTE |
-| 8 | Analysis Agent | Planner | MESSAGE | MESSAGE |
+---
 
-#### Workflow C — Finance Pipeline (6 events)
+## Scenario Execution Runner & CLI
 
-| Step | Source | Target | Action | Permission |
-|------|--------|--------|--------|------------|
-| 9 | Planner | Finance Agent | MESSAGE | DELEGATE |
-| 10 | Finance Agent | Finance API | READ | READ |
-| 11 | Finance API | Financial DB | READ | READ |
-| 12 | Finance Agent | Finance API | WRITE | WRITE |
-| 13 | Finance API | Financial DB | WRITE | WRITE |
-| 14 | Finance Agent | Planner | MESSAGE | MESSAGE |
+The scenario runner (`app/simulation/runner.py`) provides typed orchestration connecting simulation events through policy, detection, propagation, risk, blast radius, containment recommendation, and incident correlation.
 
-#### Workflow D — Notification (1 event)
+### Command-Line Usage
 
-| Step | Source | Target | Action |
-|------|--------|--------|--------|
-| 15 | Planner | Notification Service | MESSAGE |
+```bash
+# Run all scenarios with ASCII summary table
+python -m app.simulation.runner --all
 
-## Runtime Event Generation
+# Run a specific scenario
+python -m app.simulation.runner --scenario SCENARIO_1
 
-Every interaction produces a `RuntimeEvent` conforming to the Phase 1 model:
-
-```python
-RuntimeEvent(
-    event_id=str(uuid4()),        # Unique per event
-    timestamp=sim_clock.tick(),    # Deterministic simulation time
-    source_id="agent-research",   # Registered entity ID
-    target_id="tool-search",      # Registered entity ID
-    source_type=NodeType.AGENT,   # Auto-resolved from registry
-    target_type=NodeType.TOOL,    # Auto-resolved from registry
-    action="INVOKE",              # Action type
-    permission="EXECUTE",         # Permission used
-    parameters={...},             # Action-specific data
-    status=EventStatus.PENDING,   # Always PENDING at generation
-    context={"workflow": "...", "step": N},
-)
+# Output structured JSON for automation or test assertions
+python -m app.simulation.runner --scenario SCENARIO_1 --json
+python -m app.simulation.runner --all --json
 ```
 
-Key properties:
-- `source_type` and `target_type` are auto-resolved from the environment registry using `NodeType` enum
-- All source/target IDs are validated against registered entities
-- Events are generated with `PENDING` status (not yet evaluated by security engines)
-- Every event includes workflow context (`workflow` name and `step` number)
-
-## Deterministic Simulation Design
-
-### Simulation Clock
-
-The environment uses a controllable simulation clock instead of wall-clock time:
-
-- **Start**: `2026-01-01T00:00:00Z`
-- **Step**: 1 second per event
-- **Result**: Event N gets timestamp `2026-01-01T00:00:N`
-
-This ensures:
-- Timestamps are monotonically increasing
-- The same scenario produces identical timestamps across runs
-- Tests can assert exact timestamp values
-
-### Entity IDs
-
-All entities use deterministic string IDs (e.g., `agent-planner`, `tool-search`) instead
-of random UUIDs. This ensures:
-- Tests can reference entities directly
-- Scenarios produce identical source/target sequences
-- Event ordering is fully reproducible
-
-### Event IDs
-
-Event IDs remain random UUIDs (they identify individual event instances, not scenario
-structure). The scenario's *behavior* — actions, sources, targets, timestamps, parameters —
-is fully deterministic.
-
-## Reset Behavior
-
-`SimulationEnvironment.reset()` clears:
-- All registered agents, tools, services, resources
-- All relationships
-- All accumulated events
-- Resets the simulation clock to `2026-01-01T00:00:00Z`
-
-After reset, `build_default_environment()` can be called to reconstruct the identical
-initial state.
-
-## Usage
+### Programmatic Usage
 
 ```python
-from app.simulation import build_default_environment, run_scenario
+from app.simulation.runner import ScenarioRunner
 
-# Build the environment
-env = build_default_environment()
+runner = ScenarioRunner()
+result = runner.run("SCENARIO_1")
 
-# Run NORMAL_OPERATION
-events = run_scenario(env, "NORMAL_OPERATION")
-
-# Inspect results
-for event in events:
-    print(f"{event.source_id} → {event.target_id}: {event.action}")
-
-# Reset and re-run (deterministic)
-env.reset()
-env = build_default_environment()
-events2 = run_scenario(env, "NORMAL_OPERATION")
-# events2 will have same actions, sources, targets, timestamps as events
+print(f"Events: {len(result.events)}")
+print(f"Signals: {len(result.signals)}")
+print(f"Risk: {result.summary['risk_score']} ({result.summary['risk_level']})")
+print(f"Containment Action: {result.summary['primary_containment_action']}")
+print(f"Requires Approval: {result.containment_plan.requires_approval}")
+print(f"Is Executed: {result.containment_plan.is_executed}")
 ```

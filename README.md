@@ -20,6 +20,9 @@ cp .env.example .env
 # Run the API server
 python -m uvicorn app.main:app --reload --port 8000
 
+# Run simulation attack scenarios (Phase 15)
+python -m app.simulation.runner --all
+
 # Run tests
 pytest tests/ -v
 ```
@@ -59,7 +62,7 @@ app/
 ├── containment/     # Selective containment engine
 ├── incidents/       # Incident correlation
 ├── audit/           # Immutable audit trail
-├── simulation/      # Attack scenario simulation
+├── simulation/      # Attack scenarios & execution runner
 ├── persistence/     # SQLite repositories
 └── api/             # FastAPI endpoints
 ```
@@ -67,9 +70,13 @@ app/
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [Simulation & Scenarios](docs/SIMULATION.md)
+- [Scenario Results Table](docs/SCENARIO_RESULTS.md)
+- [REST API Reference](docs/API.md)
 - [Domain Model](docs/DOMAIN_MODEL.md)
 - [Decisions](docs/DECISIONS.md)
 
 ## Status
 
-**Phase 1 — Architecture & Domain Contracts**: ✅ Complete
+- **Phases 1–15**: ✅ Complete (727 passing tests, 0 failures)
+- **Phase 16 — Automated Integration & False-Positive Suite**: Pending

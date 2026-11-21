@@ -32,3 +32,30 @@ def test_openapi_documentation(client: TestClient):
 
     docs_res = client.get("/docs")
     assert docs_res.status_code == 200
+
+
+def test_health_schema_failure_returns_503(monkeypatch, client: TestClient):
+    """GET /health returns HTTP 503 when the schema lookup fails or indicates unready state."""
+    from app.persistence.database import DatabaseManager
+
+    monkeypatch.setattr(DatabaseManager, "get_schema_version", lambda self: 0)
+    response = client.get("/health")
+    assert response.status_code == 503
+    assert "not ready" in response.json()["detail"].lower()
+
+
+def test_dependency_uninitialized_db_returns_503():
+    """Accessing an endpoint when db_manager is missing from application state returns HTTP 503."""
+    from fastapi import FastAPI
+    from app.main import create_app
+
+    # Create app directly without lifespan / without setting state.db_manager
+    app = FastAPI()
+    from app.api.routes import health_router
+    app.include_router(health_router)
+
+    # Use TestClient without running lifespan to simulate missing state.db_manager
+    test_client = TestClient(app, raise_server_exceptions=False)
+    response = test_client.get("/health")
+    assert response.status_code == 503
+    assert "unavailable" in response.json()["detail"].lower() or "uninitialized" in response.json()["detail"].lower()
