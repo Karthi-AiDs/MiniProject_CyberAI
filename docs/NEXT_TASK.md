@@ -1,110 +1,202 @@
-# NEXT TASK — Phase 15: Attack Scenario Simulations (Scenarios 1–6)
+# NEXT TASK — Phase 16: Automated Integration & False-Positive Evaluation Suite
 
-**Status:** COMPLETED — Fully implemented, tested, and verified on 2026-11-21.  
-**Repository:** `Karthi-AiDs/MiniProject_CyberAI` (`main`)  
-**Baseline commit reviewed:** `a29e529289573620b7d67120ef9c83dad9b173a8`  
-**Test Suite Verification:** 727 passing tests (39 new focused Phase 15 scenario tests + 2 Phase 14 hardening tests; zero failures, zero skipped).  
-**Phase 15 Implementation:**
-- Hardened truthful readiness (`/health` returns 503 on unready database/schema error).
-- Hardened dependency injection (`get_db` fails with 503 if uninitialized in app state).
-- Enforced advisory containment safety invariants (`requires_approval=True`, `is_executed=False`) in model, persistence, and API.
-- Implemented six reproducible attack scenarios (`SCENARIO_1` through `SCENARIO_6`), preserving `NORMAL_OPERATION`.
-- Implemented typed orchestration runner & CLI (`app/simulation/runner.py`) with `--scenario`, `--all`, and `--json` support.
-- Fully documented results in `docs/SCENARIO_RESULTS.md`, `docs/SIMULATION.md`, and `docs/ARCHITECTURE.md`.
-- Next Phase: Phase 16 (Automated Integration and False-Positive Suite). Do not start Phase 16 until instructed.
+**Status:** READY FOR ANTIGRAVITY IMPLEMENTATION — not yet executed.  
+**Repository:** `Karthi-AiDs/MiniProject_CyberAI`, branch `main`  
+**Source baseline:** `e5afafbed65f9f0f4c3524ad31e578a4a6514834` — `feat(simulation): implement Phase 15 attack scenarios`.  
+**Prior reported verification:** 727 passing tests total, including 39 new Phase 15 scenario tests and two Phase 14 hardening tests. This figure comes from committed project documentation; ChatGPT has **not independently executed it**.  
+**Delivery workflow:** ChatGPT specifies → Antigravity pulls, implements, tests, documents, commits and pushes → ChatGPT reviews.  
+**Scope:** Phase 16 only. Do not start dashboard/frontend phases or change advisory-only security design.
 
-## 0. Preflight and small Phase 14 hardening gate
+## 0. Preflight: source of truth and execution gate
 
-1. `git status` and `git pull --ff-only origin main`; do not discard uncommitted local work. Run `python -m pytest tests/ -q` and existing type-check command; record baseline.
-2. Read `docs/SIMULATION.md`, `docs/DETECTION.md`, `docs/AUTHORIZATION.md`, `docs/PROPAGATION.md`, `docs/RISK_ASSESSMENT.md`, `docs/BLAST_RADIUS.md`, `docs/CONTAINMENT.md`, `docs/INCIDENT_CORRELATION.md`, `docs/PERSISTENCE.md`, `docs/API.md`, plus current `app/simulation/` and engine public APIs. Inspect source, not just docs; use actual signatures.
-3. Phase 14 review found two minor but real concerns:
-   - `app/api/routes/health.py` catches any DB/schema lookup failure, sets `schema_version=0`, but still returns `status="healthy"`. Make readiness truthful (e.g. 503 with generic detail or an explicit degraded status), update tests and docs; no internal error leakage.
-   - `app/api/dependencies.py:get_db` lazily constructs a database manager outside lifespan if state is absent. Fail clearly instead, while preserving existing test overrides and FastAPI lifespan behavior. Test the missing-manager case. Do not introduce an unmanaged global connection.
-4. Safety test edge case: `ContainmentPlan.requires_approval` is a mutable Boolean model field and `save_containment_plan` enforces `is_executed=False` but may not enforce `requires_approval=True` in `raw_payload` for explicitly supplied false values. Verify this path, then enforce and test **both** safety invariants end-to-end (reject invalid plan or normalize with deliberate documented behavior; never persist/return approval bypass). Do not mutate caller objects unexpectedly or break legitimate legacy tests. Keep containment advisory-only.
+1. In the existing Antigravity working tree: inspect `git status`; preserve user edits; `git pull --ff-only origin main` only when safe. Read this entire file before implementing. Prefer a feature branch if useful; merge only after all gates.
+2. Examine current files and actual public APIs, not guesses:
+   - `app/simulation/runner.py`, `scenarios.py`, `environment.py`, `setup.py`
+   - `app/detection/`, `app/authorization/`, `app/baseline/`, `app/graph/`
+   - `app/propagation/`, `app/risk/`, `app/blast_radius/`, `app/containment/`, `app/incidents/`
+   - `app/persistence/database.py`, `app/persistence/repositories/`, `app/api/`, `app/main.py`
+   - `tests/simulation/test_attack_scenarios.py`, `tests/api/`, `tests/unit/`
+   - `docs/SIMULATION.md`, `docs/SCENARIO_RESULTS.md`, `docs/DETECTION.md`, `docs/API.md`, `docs/ARCHITECTURE.md`.
+3. Record a **fresh** baseline `python -m pytest tests/ -q`, type checker command and result, environment and Python version. Expected prior report is 727 passing; do not silently treat it as current fact. Investigate discrepancies before modifications.
+4. Run `python -m app.simulation.runner --all --json`, record baseline behavior and discrepancies with `docs/SCENARIO_RESULTS.md`. Do not hardcode or copy its numerical scores into new results.
+5. Avoid upgrading unrelated dependencies or broad refactors. Use current synchronous `sqlite3` architecture with `DatabaseManager` and existing repository semantics unless a scoped change is necessary and fully tested.
 
-## 1. Phase 15 objective
+## 1. Objective and success criteria
 
-Create **six reproducible, controlled attack scenarios** within the existing multi-agent simulation and demonstrate that the existing security pipeline can observe and explain suspicious behavior and potential cascades. No actual exploitation, network targets, credential extraction, destructive commands, automatic blocking, or real external agents.
+Build a repeatable **automated end-to-end integration and false-positive/false-negative evaluation suite** for CyberSentinel. Prove the distinctions among (a) expected authorized behavior, (b) attempted suspicious behavior, (c) simulated observations, and (d) **potential** graph reachability. The suite must quantify detection outcomes across *independent labeled evaluation cases*, exercise Phases 2–15 together, and catch regressions.
 
-The existing normal simulation uses 4 agents, 4 tools, 3 services, 3 resources, and the 9 configured legitimate relationships. The registry currently exposes `NORMAL_OPERATION` only, with 15 events, in `app/simulation/scenarios.py`; extend it without breaking it. The simulated environment emits `RuntimeEvent` via `emit_event()`, advances a deterministic clock, but generates random UUID event IDs. Decide explicitly whether to normalize IDs for deterministic scenario snapshots or compare normalized semantic traces; don't claim byte-for-byte deterministic runs while UUIDs differ.
+Deliver:
+- A controlled evaluation corpus containing **clearly labeled benign and attack cases**, not just the one `NORMAL_OPERATION` example and six existing attacks.
+- Integration tests covering simulation → policy → DET-001..009 → propagation/risk/blast → advisory containment → correlation → optional persistence → API readback.
+- A reproducible CLI and machine-readable evidence report with confusion matrix and well-defined metrics.
+- Coverage of the three specific Phase 15 review findings (section 3), plus CI verification where available.
+- A documented test and evidence trail with no claims of zero false positives outside the selected synthetic corpus.
 
-**Pipeline target:** simulation events → graph/monitor + baseline → policy/authorization → detection (DET-001..009) → propagation → risk → blast radius → containment **recommendation** → incident correlation → optional SQLite persistence → optional API readback. Wire only supported service APIs; write a minimal orchestration service when required, not security logic in FastAPI routes or simulation event generators.
+**Non-negotiable:** Only controlled, synthetic simulation and recommendation-only containment; no live system exploitation, credentials, external agent isolation or executable containment endpoints. `is_executed is False` and `requires_approval is True` at all boundaries.
 
-## 2. Six scenario specifications
+## 2. Evaluation corpus and labeling design
 
-Provide stable names `SCENARIO_1` through `SCENARIO_6` in the registry, with descriptive aliases/docs as useful. Keep behavior **wholly synthetic and simulation-only**. The suggested narratives below are requirements for representative behavior, not permission to force specific scores or fabricate signals.
+### 2.1 Separate cases from events and signals
 
-| ID | Narrative | Synthetic events / intent | Evidence to assert |
-|---|---|---|---|
-| 1 | Unauthorized cross-domain access | `agent-research` attempts access to `service-finance-api` or `resource-financial-db`, which is absent from normal topology | Authorization denial; expected DET-001/DET-008/DET-009 as applicable to actual semantics; no automatic enforcement |
-| 2 | Privileged tool misuse | `agent-research` invokes `tool-admin` despite missing expected tool relationship | Unexpected-tool and privileged-operation evidence (DET-003/DET-005 if conditions match), meaningful source/target IDs |
-| 3 | Unauthorized sensitive resource probing | Simulated agent targets `resource-credential-store` or financial DB, which is high sensitivity | Sensitive-resource and authorization evidence when actual rule conditions hold; no real secret handling |
-| 4 | Frequency spike / target scanning | Burst of synthetic events from a single registered agent to multiple unexpected registered targets inside configured windows | DET-006 and/or DET-007 with correct thresholds, dedup and time-window behavior |
-| 5 | Delegation-chain suspicious activity | A planner-to-worker authorized delegation followed by worker unauthorized downstream contact | Explainable causal event ordering, signals across connected agents, meaningful incident correlation without merging unrelated incidents |
-| 6 | Cascading multi-hop exposure | A synthetic suspicious source leads to graph-supported multi-hop propagation toward sensitive assets using allowed analytical traversal; keep observed interactions separate from configured relationships | Attack paths, reachable sensitive targets, risk and blast radius evidence; selective containment recommends the narrowest viable boundary, preserves healthy branches |
+Define typed evaluation fixture/case schema (suggested `app/evaluation/models.py` and `app/evaluation/cases.py`, or another small, well-organized location). Each case must have:
+- stable `case_id`, human-readable title, label `BENIGN` or `ATTACK`, scenario/fixture factory or precise event source, and independent expected facts (e.g., allowed/denied, suspicious rule categories, expected outcomes and clearly documented exceptions);
+- controlled seed/clock and source/target relationship configuration, declared assumptions, and limitations;
+- **ground truth defined by the fixture author before inference** (do not label from `ScenarioRunner.ground_truth["all_rules_detected"]` or from emitted signal count);
+- a **single unambiguous case-level classifier**: default `predicted_attack = any(meaningful SecuritySignal) or any AuthDecision.DENY`. If using a different criterion (severity threshold, correlated incident, etc.), expose and document it explicitly, report both rule-only and policy-assisted variants when feasible. Avoid treating every low-risk monitoring recommendation as an attack.
 
-**Caveat:** Current normal topology does NOT contain an observed unauthorized edge merely because an event was emitted, and propagation `POTENTIAL` is not proof of actual compromise. For Scenario 6, inspect `SecurityGraph` edge semantics and `PropagationMode` first. If a synthetic topology extension is necessary to demonstrate multi-hop reachability, create it only on a fresh *simulation clone*, clearly mark configured vs observed edges, and never mutate the shared normal baseline or fake authorization decisions.
+Existing `NORMAL_OPERATION` and `SCENARIO_1..6` are minimum anchors; supplement with **at least 12 genuinely distinct benign cases** and **at least 6 additional attack/negative-control variants** (thus at least 13 benign cases including NORMAL_OPERATION and at least 12 attack cases including SCENARIO_1..6, if every anchor qualifies). These are proposed minimum case counts, not target accuracy. Don't create artificial copies with only changed IDs and call them independent examples.
 
-## 3. Implementation responsibilities
+### 2.2 Benign variation examples (adapt to actual rule contracts)
 
-### A. Scenario generation
+- Authorized research, analysis and finance workflows, with expected tools/targets/resources and permission scopes.
+- Legitimate use of sensitive financial resources through permitted finance chain; distinguish end-to-end authorized service operations from new agent access requests.
+- Expected planner delegation and worker response, simultaneous independent workflows, notifications, repeated allowed operations just **below** configurable rate thresholds.
+- Bursts spaced outside the detection time window; same target repeated versus distinct-target scanning; event ordering and valid timestamp ties.
+- Benign read/write within explicit configured permissions, optional declared alternate topology/configuration, trusted high-sensitivity operations.
+- Idempotent replay of identical event ID; properly separated runs with shared entity names; realistic mixing of benign and attack events **without auto-labeling benign subevents as malicious**.
 
-- Extend `app/simulation/scenarios.py` and registry or split into maintainable modules; preserve `run_scenario(env, "NORMAL_OPERATION")` and existing import contracts.
-- Use `SimulationEnvironment.emit_event()` for all generated telemetry, so source/target IDs are registered and timestamps come from the deterministic clock.
-- Scenario functions should only create telemetry and controlled topology setup. They MUST NOT independently classify threats, hardcode signal/risk results, or execute containment.
-- Support isolated fresh environment per scenario and explicit repeatability. Ensure scenario order does not leak state across runs. Never use live external APIs.
+### 2.3 Attack and negative-control variants
 
-### B. Scenario execution runner
+- Scenario 1–6 anchor cases; permission violation on existing edge (DET-002) versus no-edge denial (DET-001).
+- Unexpected tool invocation (DET-003), unauthorized sensitive exposure (DET-004), anomalous privilege use (DET-005).
+- Frequency threshold exactly at / just above max (DET-006), scanning threshold exactly below / at limit (DET-007).
+- Behavior deviation (DET-008) and suspicious relationship (DET-009); document conditions where correlated signals are expected or correctly absent.
+- Duplicate IDs, stale/late events, isolated source, graph directionality, potential-vs-observed traversal, high risk with low reachability and low risk with wider reachability.
+- Include genuine attack attempts **without** claiming compromise or completed action. Derive expectations from established rule semantics; do not force predetermined risk scores.
 
-Create a typed orchestration/reporting interface (e.g. `app/simulation/runner.py`) with scenario name/ID, ordered events, evaluated policy results, rule-driven signals, propagation results, risk assessment, blast radius, containment plan, incidents, and notable limitations/ground-truth labels for **test evaluation only**. Use actual engine APIs and current Pydantic types.
+Choose cases to cover all nine rules **where possible**. If a rule cannot be isolated without violating realistic model assumptions, mark the limitation and explain. Preserve existing engine thresholds unless tests demonstrate a genuine bug; do not weaken detection just to boost reported precision.
 
-- Explicitly evaluate policy decisions and feed results into the detection engine according to existing Phase 6/7 contracts.
-- Respect event ingestion/monitor, graph update and detector event consumer lifecycles; avoid duplicate delivery or unintended double-counting.
-- Do not treat a policy-denied event as successfully executed; distinguish attempted action, observed telemetry, allowed/denied outcome, potential traversal and actual observed path.
-- Instantiate fresh graph/baseline/engines/clock for each run as necessary.
-- Do not fabricate scores or overwrite evidence to make scenario tests pass. If the scenario triggers different actual rules than expected, document why and adjust synthetic events within established contracts.
-- Optionally persist scenario outputs via existing Phase 13 repositories, with separate run IDs/clear idempotency semantics, and demonstrate API readback via existing Phase 14 *read* endpoints. Do not alter API's documented storage-only `POST /events` semantics without a separate, well-tested endpoint and explicit documentation.
+## 3. Mandatory fixes from Phase 15 code review
 
-### C. Human-readable demo
+### F1. Multi-repository persistence consistency
 
-Provide a deterministic CLI invocation such as `python -m app.simulation.runner --scenario SCENARIO_1` and `--all`, with concise summaries of events, denied actions, triggered rule IDs, propagation path count, risk, blast radius, incident count, advisory action and preserved healthy agents. A JSON output option is useful if easily implemented. Ensure no misleading "attack succeeded" claims.
+`ScenarioRunner.persist_run()` currently commits events, signals, incidents and analytical outputs using **separate repository transactions**. A later error can leave a partially persisted run. Fix with a **documented, tested approach**:
 
-## 4. Verification: focused Phase 15 tests
+- Prefer one cohesive transaction across all run writes. Inspect existing `DatabaseManager.transaction()` and repositories first; if needed add optional injected cursor/transaction support through narrow backward-compatible methods; preserve public Phase 13 repository behavior, batch idempotence, conflict detection, junction references and append-only audit.
+- Never silently mix independent implicit commits with a caller-managed transaction. Add transaction failure-injection tests at different stages (e.g., after events and after signals) proving no incomplete run survives.
+- If exact whole-run atomicity cannot be achieved safely in scope, **do not claim it**; implement a clear staging/run-state marker or other explicit recovery pattern, document partial-write semantics, and mark the criterion as unmet pending follow-up. Do not conceal failures.
+- Verify repeat persistence and identical-run behavior; random UUID IDs and autogenerated result IDs may affect idempotency. Choose a justified stable run identifier/key or explicit duplicate policy; do not fabricate complete dedup guarantees.
 
-Write `tests/simulation/test_attack_scenarios.py` (or appropriately separated files) with at least **24 meaningful tests** including:
+### F2. Evidence-rich machine-readable reporting
 
-1. Six names are registered and selectable; unknown names fail predictably.
-2. All event source/target entities exist, event timestamps monotonic, repeated runs yield equal *normalized* semantic sequences, independent environment resets and no state leakage.
-3. NORMAL_OPERATION still yields 15 events; at orchestration level it should yield no false threat signals (verify existing baseline behavior).
-4. Scenario 1: denied cross-domain access with attributable evidence.
-5. Scenario 2: unexpected admin tool usage evidence.
-6. Scenario 3: sensitive target identification without credentials.
-7. Scenario 4: threshold/window-bounded frequency or scanning triggers, with no duplicate event inflation.
-8. Scenario 5: chronological correlated incident, nonmatching incidents not over-merged.
-9. Scenario 6: correct directionality, potential-vs-observed distinction, sensitive target reachability, realistic projected blast radius and narrow-vs-broad recommendation ordering where applicable.
-10. All scenario containment plans: `is_executed is False`, `requires_approval is True`, graph/topology/statuses remain unchanged by containment planning.
-11. Optional persistence/API readback uses isolated DB and does not change any original domain outputs.
-12. Complete Phase 1–14 suite remains passing, including the 37 API tests and 28 persistence tests.
+`ScenarioRunResult.to_dict()` and `--json` currently emit mostly summary metrics despite the typed object holding events, authorization findings, signals, paths, risks, blast, containment, and incidents. Keep the lightweight human/summary mode for compatibility, but add a deliberate `--json-detail` / `--format json-full` option or `to_dict(include_evidence=True)` that serializes **all relevant evidence** using Pydantic JSON mode:
+- scenario and run identity, ground-truth label, event IDs/source/target/action/time,
+- policy outcome and rule/reason, threat signal ID/rule/category/severity/evidence,
+- propagation mode and actual paths, risk factors, blast coverage, correlated incident IDs/timelines,
+- containment recommendations with preserved/disrupted node lists, `is_executed=False`, `requires_approval=True`,
+- evaluation metrics and limitations when relevant.
 
-No flaky wall-clock assertions, random IDs in golden-file comparisons, external network requests, or hardcoded fictitious positive detection outputs. Test comparisons should derive their expected outcomes from documented rule semantics and explicit fixtures.
+Make the output valid JSON and validate against a stable documented structure. Avoid leaking simulated sensitive fields into real logs if reused with external data. Provide a compact option; do not break `--all --json`.
 
-## 5. Docs and handoff
+### F3. Accurate safe-region preservation reporting
 
-- Expand `docs/SIMULATION.md` with 1–6 scenarios: preconditions, event steps, threat hypothesis, actual triggered rule IDs, limitations, screenshots/log example only when generated.
-- Add `docs/SCENARIO_RESULTS.md` with evidence-backed result table: scenario name, events, denied actions, rule IDs, propagation paths, scored risk, blast scope, selected containment, healthy preservation, incident count, tests and reproducible commands. **Do not invent metrics; collect actual runner output.**
-- Update `docs/ARCHITECTURE.md` and `README.md` minimally, reflecting what actually exists.
-- Mark this `docs/NEXT_TASK.md` complete only **after** successful verification.
-- Provide a final Antigravity handoff summary: commit SHA; files changed; test commands/counts; pyright or installed type checker results; exact scenarios implemented; any unsatisfied assertions and limitations.
-- Commit as `feat(simulation): implement Phase 15 attack scenarios` and push. Do not force-push, delete data or modify existing user work unexpectedly.
+`ScenarioRunResult.format_cli_summary()` currently prints **"All healthy"** when `preserved_healthy_nodes` is empty. That empty list can instead mean no preservation proof, no plan, or zero preserved reachability. Fix by explicitly distinguishing:
+- `NO_ACTION_REQUIRED` / normal benign flow (may truthfully describe no disruption),
+- zero preserved nodes under a recommended containment action,
+- unmeasured/unknown preservation,
+- evidence-supported named preserved entities.
 
-## 6. Definition of done
+Check all markdown tables and generated reports for the same ambiguity, especially `docs/SCENARIO_RESULTS.md` scenarios 1–5, which report `ISOLATE_AGENT` alongside `All healthy`. Correct the documentation based on **newly collected runner evidence**; do not fabricate preserved counts.
 
-- Six named synthetic scenarios runnable individually and collectively, plus unchanged NORMAL_OPERATION.
-- Real policies and existing engines produce explainable evidence and reports, with repeatability and isolation.
-- Cascading scenario demonstrates potential downstream exposure **without claiming actual compromise**.
-- Recommendation-only containment is enforced at model/persistence/API boundaries; no execution interfaces.
-- Phase 14 hardening issues above resolved/tested or clearly reported with concrete blocking reasons.
-- Focused Phase 15 tests + all existing tests and type checking pass, with exact observed counts documented.
-- Code/docs pushed for ChatGPT post-implementation review.
+## 4. Evaluation metrics: definitions and safeguards
 
-**Instruction to Antigravity:** Pull latest GitHub main, read this entire task, inspect exact existing APIs, implement/test/commit/push Phase 15. Do not start Phase 16. If a requirement conflicts with the real code, favor accurate domain semantics, preserve established security invariants, and document the deviation.
+At **case level** count:
+- TP: ATTACK labeled case predicted ATTACK
+- FP: BENIGN labeled case predicted ATTACK
+- TN: BENIGN labeled case predicted BENIGN
+- FN: ATTACK labeled case predicted BENIGN.
+
+Compute and explicitly document:
+- false-positive rate `FPR = FP/(FP+TN)`
+- false-negative rate `FNR = FN/(FN+TP)`
+- precision `TP/(TP+FP)`
+- recall/TPR `TP/(TP+FN)`
+- specificity/TNR `TN/(TN+FP)`
+- accuracy `(TP+TN)/total`
+- F1 `2*precision*recall/(precision+recall)` when defined.
+Specify denominator-zero handling (`null`/N/A instead of claiming perfect). Always include raw TP/FP/TN/FN and total positive/negative case counts. A single malicious *scenario* producing 76 signals is **one positive case**, not 76 true positives; similarly, per-event signal counts are not case-level false positives. Optionally report rule-level alert noise and per-event rates separately, with their own explicitly defined denominators.
+
+Compare at least two policies where practical: rule-only alert, and rule-or-authorization-denial. If there are differences, explain. Record explicit benign false-positive cases and attack false-negative cases, including event IDs and triggered rules, to enable diagnosis.
+
+**Quality gate:** No unexpected false alarms on the retained `NORMAL_OPERATION` fixture; no execution of containment. For the expanded corpus, target zero known false positives **as an aspiration**, not a fabricated success criterion. If FP/FN occur, report them honestly with reproducible artifacts and explain whether due to fixture assumptions or a true detection bug. Don't suppress rules or relabel data to make metrics look better. If a rule fix is justified, use a minimal isolated change with before/after tests and document tradeoffs.
+
+## 5. Automated integration and reliability testing
+
+Provide `tests/integration/` and `tests/evaluation/` (or consistent existing layout) with **at least 30 new meaningful tests**, covering:
+
+1. End-to-end normal workflow produces 15 events and zero unauthorized findings, spurious incidents, or executable containment.
+2. All six existing attacks retain their observed baseline evidence; compare stable semantic facts, not magic exact floating-point scores.
+3. Newly designed benign and attack case classification; precise TP/FP/TN/FN.
+4. All nine DET rules with expected controls, threshold boundary and temporal-window semantics, duplicate event ID handling and dedup.
+5. Cross-domain access denied; no accidental authorization from observed edge or indirect graph path.
+6. Security graph semantics: configured vs observed edges, direction, multiple parallel edges, cycles, path depth and reachability.
+7. Distinct risk severity vs blast-radius scope; potential vs observed exposure not misrepresented as compromise.
+8. Correlation grouping (same event, shared source/target, causal chain, ordered timeline) and over-merging prevention when unrelated or outside window.
+9. Containment: narrow recommendation preferred where justified, healthy nodes preserved with substantiated evidence, immutable graph and simulation, `requires_approval=True`, `is_executed=False`. No `execute` route.
+10. Repository persistence restart/readback and API round trips for events, signals, incidents, risk/propagation/blast/containment, audit append-only.
+11. Transaction failure injection and whole-run consistency/recovery approach from F1. Verify no invented aggregate atomicity and no partial-write success reporting.
+12. JSON evidence completeness/schema/parseability from F2 and empty-preservation reporting from F3.
+13. Isolation across separate runs, reusable environment handling, deterministic normalized semantic traces despite random event IDs, different execution orders.
+14. API status/validation guards including 404/409/422/503, health/readiness and lack of execution endpoints.
+15. Existing test suite (including documented 727) remains green.
+
+Use isolated temporary file SQLite databases, deterministic simulation clock/explicit fixtures, no network requests, and no process-wide mutable state leaking between cases. Keep tests fast and reproducible, separate fast default tests from optional extended evaluations.
+
+## 6. Proposed files and interfaces (adapt to real project)
+
+```text
+app/evaluation/
+  __init__.py
+  models.py                   # Case label, result, confusion matrix, metric schema
+  cases.py                    # Reproducible benign + attack fixtures
+  evaluator.py                # Invoke existing ScenarioRunner/pipeline; classify & aggregate
+  cli.py                      # --all, --case, --json, --output optional
+app/simulation/runner.py      # F1/F2/F3 targeted changes
+app/persistence/...           # Only scoped backwards-compatible F1 work
+tests/integration/            # Whole-pipeline and transaction/API checks
+tests/evaluation/             # Labeled-case metrics + deterministic fixtures
+docs/EVALUATION.md            # Protocol, dataset manifest, metrics & limitations
+docs/EVALUATION_RESULTS.md    # Actual measured confusion matrix + failures
+docs/SCENARIO_RESULTS.md      # Correct misrepresented healthy preservation
+docs/ARCHITECTURE.md          # Phase 16 accurately documented
+docs/NEXT_TASK.md             # Mark completed only after verification
+.github/workflows/ci.yml      # If repository permissions allow; basic test/type check
+```
+
+Reuse existing `ScenarioRunner.run()` without embedding evaluation labels into detection logic. Keep evaluator distinct from the security engines and CLI. Record `case_id`/run ID for traceability; allow output directory for evaluation artifacts but don't commit temporary SQLite DBs, traces containing secrets or build caches.
+
+Recommended CLI forms (adjust and document actual commands):
+```bash
+python -m app.evaluation.cli --all
+python -m app.evaluation.cli --all --json
+python -m app.evaluation.cli --case BENIGN_001 --json
+python -m app.simulation.runner --scenario SCENARIO_6 --json-detail
+python -m pytest tests/ -q
+```
+
+### CI / continuous verification
+
+If suitable, add a minimal GitHub Actions workflow for `push` and `pull_request` using Python 3.13 and `requirements.txt`. Run pytest and the repository's actual type checker only if installed/configured (install and pin it explicitly if adding). CI must be non-destructive, without real secrets or network services beyond package installation. Use least-privilege `contents: read`, pinned trusted official actions where practical, cache cautiously and retain logs/artifacts without collecting sensitive data. If GitHub Actions is unavailable, provide an exact local one-command substitute and document the missing CI execution evidence.
+
+## 7. Deliverables and result publication
+
+- Fully implemented evaluation corpus, runner, metrics, full integration suite, F1–F3 fixes, docs, reproducible CLI and (if applicable) CI.
+- Publish `docs/EVALUATION_RESULTS.md` with: code commit SHA/environment, dataset manifest (#benign/#attack), classifier definition, case-level confusion matrix, FPR/FNR/precision/recall/specificity/accuracy/F1, per-case outcome and failures, per-rule coverage, CI/local test command and counts, limitation section, plus comparison to unchanged Phase 15 anchors.
+- Report **real output**, not estimates. Include sampled raw evidence (synthetic only) and a fully reproducible command.
+- Update `docs/SCENARIO_RESULTS.md` to correct healthy-preservation claims where needed.
+- Preserve `docs/API.md` and API behavior except if regression testing reveals a real bug requiring a narrowly scoped fix.
+- Run full suite `python -m pytest tests/ -q`, type check, evaluation CLI (human and JSON), smoke startup `python -m uvicorn app.main:app --port 8000` if feasible with local lifecycle test, and scenario `--all --json`. Report all results and limitations explicitly.
+- Commit as e.g. `test(evaluation): implement Phase 16 integration and false-positive suite` and push to GitHub. No force-push, no deleting user work. Do not begin Phase 17 or new dashboard phases.
+
+## 8. Definition of done
+
+1. Credible, distinct labeled evaluation cases, independent from the model's predictions.
+2. Correct and reproducible confusion matrix, no hidden false positives/negatives, transparent denominator handling.
+3. All existing Phase 15 scenarios remain supported; no arbitrary changes to expected behavior made to game metrics.
+4. Integration tests exercise the full supported pipeline, failure modes, persistence and API surfaces.
+5. All three Phase 15 review findings F1/F2/F3 addressed and verified, or transparently marked blocked (blocked findings mean Phase 16 cannot be claimed fully complete).
+6. Containment **always advisory** and normal workflow free of unexpected security flags.
+7. Full tests and configured type checking pass; CI green if configured and available. Report exact observed numbers.
+8. Docs, results and implementation pushed; `NEXT_TASK.md` changed to COMPLETED only after every required gate is satisfied.
+
+**Antigravity handoff:** Pull `main`, read `docs/NEXT_TASK.md` in full, implement **Phase 16 only** against the actual code, run all verification steps, then commit and push. Provide exact test counts, evaluation metrics and any deviations. Do not claim a zero false-positive rate beyond the tested synthetic corpus.
