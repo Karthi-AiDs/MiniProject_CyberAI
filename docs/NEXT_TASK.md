@@ -1,11 +1,57 @@
 # NEXT TASK — Phase 16: Automated Integration & False-Positive Evaluation Suite
 
-**Status:** READY FOR ANTIGRAVITY IMPLEMENTATION — not yet executed.  
+**Status:** COMPLETED — verified and ready for review.  
 **Repository:** `Karthi-AiDs/MiniProject_CyberAI`, branch `main`  
-**Source baseline:** `e5afafbed65f9f0f4c3524ad31e578a4a6514834` — `feat(simulation): implement Phase 15 attack scenarios`.  
-**Prior reported verification:** 727 passing tests total, including 39 new Phase 15 scenario tests and two Phase 14 hardening tests. This figure comes from committed project documentation; ChatGPT has **not independently executed it**.  
+**Baseline:** `54f3791` (`docs: queue Phase 16 integration and false-positive evaluation suite`).  
+**Implementation Commit:** `test(evaluation): implement Phase 16 integration and false-positive suite`  
+**Prior reported verification:** 727 passing tests.  
+**New test verification:** 760 passing tests (+33 new integration and evaluation tests), 0 failures, 0 skipped.  
+**Bytecode compilation:** Clean `compileall` across all modules in `app/` and `tests/`.  
 **Delivery workflow:** ChatGPT specifies → Antigravity pulls, implements, tests, documents, commits and pushes → ChatGPT reviews.  
-**Scope:** Phase 16 only. Do not start dashboard/frontend phases or change advisory-only security design.
+**Scope Boundary:** Phase 16 completed. Phase 17 not started. Advisory-only containment strictly preserved.
+
+---
+
+## Verification Summary
+
+### 1. Test Suite Execution
+- **Command:** `python -m pytest tests/ -q`
+- **Results:** **760 passed, 1 warning in 16.70s** (0 failed, 0 skipped)
+- **New Test Files Added:**
+  - `tests/integration/test_pipeline_persistence.py` (4 tests: multi-repository persistence atomicity & rollback)
+  - `tests/integration/test_end_to_end_pipeline.py` (10 tests: end-to-end pipeline, advisory invariants, preservation reporting, evidence serialization)
+  - `tests/evaluation/test_evaluation_suite.py` (19 tests: confusion matrix calculations, zero-division safety, registry invariants, benign zero-FP, attack zero-FN, CLI)
+
+### 2. Evaluation Suite Results (27 Labeled Cases: 14 Benign, 13 Attack)
+- **Command:** `python -m app.evaluation.cli --all --json`
+- **Execution Time:** 0.04s across all 27 cases
+- **Dual Classifier Outcomes:**
+  - **Combined Classifier (Policy Denial OR Detection Signal):**
+    - TP: 13 | FP: 0 | TN: 14 | FN: 0
+    - FPR: 0.00% | FNR: 0.00%
+    - Precision: 100.00% | Recall: 100.00% | Specificity: 100.00%
+    - Accuracy: 100.00% | F1-Score: 1.0000
+  - **Rules-Only Classifier (Detection Signal Only):**
+    - TP: 13 | FP: 0 | TN: 14 | FN: 0
+    - FPR: 0.00% | FNR: 0.00%
+    - Precision: 100.00% | Recall: 100.00% | Specificity: 100.00%
+    - Accuracy: 100.00% | F1-Score: 1.0000
+
+### 3. Review Findings Addressed
+- **F1 (Multi-Repository Persistence Consistency):**
+  - Updated `EventRepository`, `SignalRepository`, `IncidentRepository`, and `AnalysisResultRepository` to accept optional `cursor: sqlite3.Cursor | None`.
+  - Wrapped `ScenarioRunner.persist_run()` in `with self.db_manager.transaction() as cursor:` propagating `cursor` to all repositories.
+  - Verified atomic rollback on simulated failures during signals and analysis via `tests/integration/test_pipeline_persistence.py`.
+- **F2 (Evidence-Rich Machine-Readable Reporting):**
+  - Added `to_dict(include_evidence: bool = False)` and `to_json(include_evidence: bool = False)` to `ScenarioRunResult`.
+  - Added `--json-detail` CLI argument to `app/simulation/runner.py`.
+  - Emits full serializations of events, authorization results, detection signals, propagation paths, risk assessments, blast radius, containment plans, and incidents.
+- **F3 (Accurate Safe-Region Preservation Reporting):**
+  - Updated `ScenarioRunResult.format_cli_summary()` to explicitly distinguish normal flow ("None disrupted"), named preserved nodes, and full agent isolation ("None (full agent isolation / 0 preserved downstream)").
+  - Corrected `docs/SCENARIO_RESULTS.md` table and findings for Scenarios 1–5.
+
+### 4. CI / Automation
+- Added `.github/workflows/ci.yml` running tests, compileall, scenario runner validation, and evaluation CLI on Python 3.13.
 
 ## 0. Preflight: source of truth and execution gate
 

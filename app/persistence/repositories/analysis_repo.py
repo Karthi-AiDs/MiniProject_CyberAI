@@ -61,12 +61,18 @@ class AnalysisResultRepository(BaseRepository):
         )
         return self._deserialize(AttackPath, raw_payload)
 
-    def save_attack_path(self, path: AttackPath) -> AttackPath:
+    def save_attack_path(
+        self, path: AttackPath, cursor: sqlite3.Cursor | None = None
+    ) -> AttackPath:
         """Persist a single AttackPath idempotently."""
-        with self.db.transaction() as cursor:
+        if cursor is not None:
             return self._save_attack_path_single(cursor, path)
+        with self.db.transaction() as cur:
+            return self._save_attack_path_single(cur, path)
 
-    def save_attack_paths(self, paths: list[AttackPath]) -> list[AttackPath]:
+    def save_attack_paths(
+        self, paths: list[AttackPath], cursor: sqlite3.Cursor | None = None
+    ) -> list[AttackPath]:
         """Persist a list of AttackPath objects atomically."""
         if not paths:
             return []
@@ -85,8 +91,10 @@ class AnalysisResultRepository(BaseRepository):
             seen[p.path_id] = p
             unique.append(p)
 
-        with self.db.transaction() as cursor:
+        if cursor is not None:
             return [self._save_attack_path_single(cursor, p) for p in unique]
+        with self.db.transaction() as cur:
+            return [self._save_attack_path_single(cur, p) for p in unique]
 
     def get_attack_path(self, path_id: str) -> AttackPath | None:
         """Retrieve an AttackPath by ID."""
@@ -141,48 +149,61 @@ class AnalysisResultRepository(BaseRepository):
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
         return f"prop-{digest}"
 
-    def save_propagation(
-        self, result: PropagationResult, result_id: str | None = None
+    def _save_propagation_single(
+        self,
+        cursor: sqlite3.Cursor,
+        result: PropagationResult,
+        result_id: str | None = None,
     ) -> str:
-        """Persist a PropagationResult idempotently and return its stable result_id."""
         stable_id = result_id or self._generate_propagation_id(result)
         raw_payload = self._serialize(result)
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        with self.db.transaction() as cursor:
-            cursor.execute(
-                "SELECT raw_payload FROM propagation_results WHERE result_id = ?",
-                (stable_id,),
+        cursor.execute(
+            "SELECT raw_payload FROM propagation_results WHERE result_id = ?",
+            (stable_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            existing_payload = row["raw_payload"]
+            if self._payloads_match(existing_payload, raw_payload):
+                return stable_id
+            raise RecordConflictError(
+                f"PropagationResult with result_id '{stable_id}' already exists with conflicting data."
             )
-            row = cursor.fetchone()
-            if row:
-                existing_payload = row["raw_payload"]
-                if self._payloads_match(existing_payload, raw_payload):
-                    return stable_id
-                raise RecordConflictError(
-                    f"PropagationResult with result_id '{stable_id}' already exists with conflicting data."
-                )
 
-            cursor.execute(
-                """
-                INSERT INTO propagation_results (
-                    result_id, source_id, target_id, mode,
-                    max_depth, signal_id, event_id, created_at, raw_payload
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    stable_id,
-                    result.source_id,
-                    result.target_id,
-                    result.mode.value,
-                    result.max_depth,
-                    result.signal_id,
-                    result.event_id,
-                    now_iso,
-                    raw_payload,
-                ),
-            )
+        cursor.execute(
+            """
+            INSERT INTO propagation_results (
+                result_id, source_id, target_id, mode,
+                max_depth, signal_id, event_id, created_at, raw_payload
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                stable_id,
+                result.source_id,
+                result.target_id,
+                result.mode.value,
+                result.max_depth,
+                result.signal_id,
+                result.event_id,
+                now_iso,
+                raw_payload,
+            ),
+        )
         return stable_id
+
+    def save_propagation(
+        self,
+        result: PropagationResult,
+        result_id: str | None = None,
+        cursor: sqlite3.Cursor | None = None,
+    ) -> str:
+        """Persist a PropagationResult idempotently and return its stable result_id."""
+        if cursor is not None:
+            return self._save_propagation_single(cursor, result, result_id)
+        with self.db.transaction() as cur:
+            return self._save_propagation_single(cur, result, result_id)
 
     def get_propagation(self, result_id: str) -> PropagationResult | None:
         """Retrieve a PropagationResult by its result_id."""
@@ -234,12 +255,12 @@ class AnalysisResultRepository(BaseRepository):
             return self._deserialize(RiskAssessmentResult, raw_json)
         return self._deserialize(RiskAssessment, raw_json)
 
-    def save_risk_assessment(
+    def _save_risk_assessment_single(
         self,
+        cursor: sqlite3.Cursor,
         risk: RiskAssessmentResult | RiskAssessment,
         assessment_id: str | None = None,
     ) -> str:
-        """Persist a RiskAssessment or RiskAssessmentResult idempotently."""
         stable_id = (
             assessment_id
             or getattr(risk, "assessment_id", None)
@@ -250,36 +271,47 @@ class AnalysisResultRepository(BaseRepository):
         iso_timestamp = self._to_iso(timestamp_dt)
         raw_payload = self._serialize(risk)
 
-        with self.db.transaction() as cursor:
-            cursor.execute(
-                "SELECT raw_payload FROM risk_assessments WHERE assessment_id = ?",
-                (stable_id,),
+        cursor.execute(
+            "SELECT raw_payload FROM risk_assessments WHERE assessment_id = ?",
+            (stable_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            existing_payload = row["raw_payload"]
+            if self._payloads_match(existing_payload, raw_payload):
+                return stable_id
+            raise RecordConflictError(
+                f"RiskAssessment with assessment_id '{stable_id}' already exists with conflicting data."
             )
-            row = cursor.fetchone()
-            if row:
-                existing_payload = row["raw_payload"]
-                if self._payloads_match(existing_payload, raw_payload):
-                    return stable_id
-                raise RecordConflictError(
-                    f"RiskAssessment with assessment_id '{stable_id}' already exists with conflicting data."
-                )
 
-            cursor.execute(
-                """
-                INSERT INTO risk_assessments (
-                    assessment_id, source_id, risk_score, risk_level, timestamp, raw_payload
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    stable_id,
-                    source_id,
-                    risk.risk_score,
-                    risk.risk_level.value,
-                    iso_timestamp,
-                    raw_payload,
-                ),
-            )
+        cursor.execute(
+            """
+            INSERT INTO risk_assessments (
+                assessment_id, source_id, risk_score, risk_level, timestamp, raw_payload
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                stable_id,
+                source_id,
+                risk.risk_score,
+                risk.risk_level.value,
+                iso_timestamp,
+                raw_payload,
+            ),
+        )
         return stable_id
+
+    def save_risk_assessment(
+        self,
+        risk: RiskAssessmentResult | RiskAssessment,
+        assessment_id: str | None = None,
+        cursor: sqlite3.Cursor | None = None,
+    ) -> str:
+        """Persist a RiskAssessment or RiskAssessmentResult idempotently."""
+        if cursor is not None:
+            return self._save_risk_assessment_single(cursor, risk, assessment_id)
+        with self.db.transaction() as cur:
+            return self._save_risk_assessment_single(cur, risk, assessment_id)
 
     def get_risk_assessment(
         self, assessment_id: str
@@ -339,12 +371,12 @@ class AnalysisResultRepository(BaseRepository):
             return self._deserialize(BlastRadiusResult, raw_json)
         return self._deserialize(BlastRadius, raw_json)
 
-    def save_blast_radius(
+    def _save_blast_radius_single(
         self,
+        cursor: sqlite3.Cursor,
         blast: BlastRadiusResult | BlastRadius,
         analysis_id: str | None = None,
     ) -> str:
-        """Persist a BlastRadius or BlastRadiusResult idempotently."""
         stable_id = (
             analysis_id
             or getattr(blast, "analysis_id", None)
@@ -359,39 +391,50 @@ class AnalysisResultRepository(BaseRepository):
         iso_timestamp = self._to_iso(timestamp_dt)
         raw_payload = self._serialize(blast)
 
-        with self.db.transaction() as cursor:
-            cursor.execute(
-                "SELECT raw_payload FROM blast_radius_results WHERE analysis_id = ?",
-                (stable_id,),
+        cursor.execute(
+            "SELECT raw_payload FROM blast_radius_results WHERE analysis_id = ?",
+            (stable_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            existing_payload = row["raw_payload"]
+            if self._payloads_match(existing_payload, raw_payload):
+                return stable_id
+            raise RecordConflictError(
+                f"BlastRadius with analysis_id '{stable_id}' already exists with conflicting data."
             )
-            row = cursor.fetchone()
-            if row:
-                existing_payload = row["raw_payload"]
-                if self._payloads_match(existing_payload, raw_payload):
-                    return stable_id
-                raise RecordConflictError(
-                    f"BlastRadius with analysis_id '{stable_id}' already exists with conflicting data."
-                )
 
-            cursor.execute(
-                """
-                INSERT INTO blast_radius_results (
-                    analysis_id, source_id, mode, score,
-                    affected_count, sensitive_target_count, timestamp, raw_payload
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    stable_id,
-                    source_id,
-                    mode_str,
-                    blast.score,
-                    affected_count,
-                    sensitive_count,
-                    iso_timestamp,
-                    raw_payload,
-                ),
-            )
+        cursor.execute(
+            """
+            INSERT INTO blast_radius_results (
+                analysis_id, source_id, mode, score,
+                affected_count, sensitive_target_count, timestamp, raw_payload
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                stable_id,
+                source_id,
+                mode_str,
+                blast.score,
+                affected_count,
+                sensitive_count,
+                iso_timestamp,
+                raw_payload,
+            ),
+        )
         return stable_id
+
+    def save_blast_radius(
+        self,
+        blast: BlastRadiusResult | BlastRadius,
+        analysis_id: str | None = None,
+        cursor: sqlite3.Cursor | None = None,
+    ) -> str:
+        """Persist a BlastRadius or BlastRadiusResult idempotently."""
+        if cursor is not None:
+            return self._save_blast_radius_single(cursor, blast, analysis_id)
+        with self.db.transaction() as cur:
+            return self._save_blast_radius_single(cur, blast, analysis_id)
 
     def get_blast_radius(
         self, analysis_id: str
@@ -439,13 +482,9 @@ class AnalysisResultRepository(BaseRepository):
     # Phase 11: Containment Plans (Advisory Only)
     # ─────────────────────────────────────────────────────────────────────────
 
-    def save_containment_plan(self, plan: ContainmentPlan) -> ContainmentPlan:
-        """Persist a ContainmentPlan idempotently.
-
-        STRICT SAFETY ENFORCEMENT:
-        Containment is advisory only. is_executed is guaranteed to be False,
-        and requires_approval is guaranteed to be True.
-        """
+    def _save_containment_plan_single(
+        self, cursor: sqlite3.Cursor, plan: ContainmentPlan
+    ) -> ContainmentPlan:
         # Ensure strict advisory guarantees
         if plan.is_executed:
             raise ValueError(
@@ -464,49 +503,62 @@ class AnalysisResultRepository(BaseRepository):
             else None
         )
 
-        with self.db.transaction() as cursor:
-            cursor.execute(
-                "SELECT raw_payload FROM containment_plans WHERE plan_id = ?",
-                (plan.plan_id,),
+        cursor.execute(
+            "SELECT raw_payload FROM containment_plans WHERE plan_id = ?",
+            (plan.plan_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            existing_payload = row["raw_payload"]
+            if self._payloads_match(existing_payload, raw_payload):
+                loaded = self._deserialize(ContainmentPlan, existing_payload)
+                # Re-verify safety invariant upon loading
+                loaded.is_executed = False
+                loaded.requires_approval = True
+                return loaded
+            raise RecordConflictError(
+                f"ContainmentPlan with plan_id '{plan.plan_id}' already exists with conflicting data."
             )
-            row = cursor.fetchone()
-            if row:
-                existing_payload = row["raw_payload"]
-                if self._payloads_match(existing_payload, raw_payload):
-                    loaded = self._deserialize(ContainmentPlan, existing_payload)
-                    # Re-verify safety invariant upon loading
-                    loaded.is_executed = False
-                    loaded.requires_approval = True
-                    return loaded
-                raise RecordConflictError(
-                    f"ContainmentPlan with plan_id '{plan.plan_id}' already exists with conflicting data."
-                )
 
-            cursor.execute(
-                """
-                INSERT INTO containment_plans (
-                    plan_id, source_id, status, primary_action,
-                    total_recommendations, projected_risk_reduction,
-                    requires_approval, is_executed, timestamp, raw_payload
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    plan.plan_id,
-                    plan.source_id,
-                    plan.status,
-                    primary_action_str,
-                    plan.total_recommendations,
-                    plan.projected_risk_reduction,
-                    1,  # requires_approval always True
-                    0,  # is_executed always False
-                    iso_timestamp,
-                    raw_payload,
-                ),
-            )
+        cursor.execute(
+            """
+            INSERT INTO containment_plans (
+                plan_id, source_id, status, primary_action,
+                total_recommendations, projected_risk_reduction,
+                requires_approval, is_executed, timestamp, raw_payload
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                plan.plan_id,
+                plan.source_id,
+                plan.status,
+                primary_action_str,
+                plan.total_recommendations,
+                plan.projected_risk_reduction,
+                1,  # requires_approval always True
+                0,  # is_executed always False
+                iso_timestamp,
+                raw_payload,
+            ),
+        )
         loaded = self._deserialize(ContainmentPlan, raw_payload)
         loaded.is_executed = False
         loaded.requires_approval = True
         return loaded
+
+    def save_containment_plan(
+        self, plan: ContainmentPlan, cursor: sqlite3.Cursor | None = None
+    ) -> ContainmentPlan:
+        """Persist a ContainmentPlan idempotently.
+
+        STRICT SAFETY ENFORCEMENT:
+        Containment is advisory only. is_executed is guaranteed to be False,
+        and requires_approval is guaranteed to be True.
+        """
+        if cursor is not None:
+            return self._save_containment_plan_single(cursor, plan)
+        with self.db.transaction() as cur:
+            return self._save_containment_plan_single(cur, plan)
 
     def get_containment_plan(self, plan_id: str) -> ContainmentPlan | None:
         """Retrieve a ContainmentPlan by plan_id. Enforces is_executed=False and requires_approval=True."""

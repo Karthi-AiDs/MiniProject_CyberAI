@@ -51,7 +51,9 @@ Phase 15 — Attack Scenario Simulations (Completed)
         ↓
 Reproducible Scenarios 1–6 + Orchestration Runner CLI + Evidence Validation
         ↓
-Phase 16 — Automated Integration & False-Positive Suite (planned)
+Phase 16 — Automated Integration & False-Positive Suite (Completed)
+        ↓
+27 Benign & Attack Cases + Confusion Matrix Metrics + Zero False Positives
 ```
 
 ## Conceptual Architecture
@@ -200,6 +202,17 @@ Scenario execution runner (`app/simulation/runner.py`) provides typed orchestrat
 for executing end-to-end telemetry through policy, detection, propagation, risk, blast radius,
 selective advisory containment, and incident correlation.
 See [docs/SIMULATION.md](SIMULATION.md) and [docs/SCENARIO_RESULTS.md](SCENARIO_RESULTS.md) for full details.
+
+### Evaluation (`evaluation/`) [Phase 16 — Completed]
+Automated integration and empirical false-positive evaluation suite.
+Contains an independent evaluation corpus of 27 cases (14 benign and 13 attack).
+Evaluates full-pipeline telemetry against independent ground truth under dual classification criteria:
+1. Combined Classifier (Policy Denials OR Detection Signals)
+2. Rules-Only Classifier (Detection Signals Only)
+Calculates statistical confusion matrix metrics (TP, FP, TN, FN, FPR, FNR, precision, recall, specificity, accuracy, F1-score)
+with defensive zero-division handling.
+Provides CLI interface (`python -m app.evaluation.cli --all --json`) and comprehensive integration test suite.
+See [docs/EVALUATION.md](EVALUATION.md) and [docs/EVALUATION_RESULTS.md](EVALUATION_RESULTS.md) for full details.
 
 ## Security Boundaries
 

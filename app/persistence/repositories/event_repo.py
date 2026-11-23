@@ -66,16 +66,22 @@ class EventRepository(BaseRepository):
         )
         return self._deserialize(RuntimeEvent, raw_payload)
 
-    def save(self, event: RuntimeEvent) -> RuntimeEvent:
+    def save(
+        self, event: RuntimeEvent, cursor: sqlite3.Cursor | None = None
+    ) -> RuntimeEvent:
         """Persist a single RuntimeEvent idempotently.
 
         Raises:
             RecordConflictError: If a conflicting record with the same event_id exists.
         """
-        with self.db.transaction() as cursor:
+        if cursor is not None:
             return self._save_single(cursor, event)
+        with self.db.transaction() as cur:
+            return self._save_single(cur, event)
 
-    def save_batch(self, events: list[RuntimeEvent]) -> list[RuntimeEvent]:
+    def save_batch(
+        self, events: list[RuntimeEvent], cursor: sqlite3.Cursor | None = None
+    ) -> list[RuntimeEvent]:
         """Persist a batch of RuntimeEvent objects atomically in a single transaction.
 
         If any insertion fails or internal conflict is detected, the entire batch rolls back.
@@ -104,9 +110,10 @@ class EventRepository(BaseRepository):
             seen_events[ev.event_id] = ev
             unique_events.append(ev)
 
-        with self.db.transaction() as cursor:
-            persisted = [self._save_single(cursor, ev) for ev in unique_events]
-        return persisted
+        if cursor is not None:
+            return [self._save_single(cursor, ev) for ev in unique_events]
+        with self.db.transaction() as cur:
+            return [self._save_single(cur, ev) for ev in unique_events]
 
     def get_by_id(self, event_id: str) -> RuntimeEvent | None:
         """Retrieve a RuntimeEvent by its unique ID. Returns None if not found."""

@@ -90,9 +90,16 @@ class ScenarioRunResult(BaseModel):
 
     model_config = {"from_attributes": True}
 
-    def to_dict(self) -> dict[str, Any]:
-        """Convert result to a JSON-serializable dictionary."""
+    def to_dict(self, include_evidence: bool = False) -> dict[str, Any]:
+        """Convert result to a JSON-serializable dictionary.
+        
+        Args:
+            include_evidence: If True, includes full serialization of telemetry events,
+                authorization decisions, signals, propagation paths, and incident graphs.
+        """
         def _serialize_obj(o: Any) -> Any:
+            if o is None:
+                return None
             if isinstance(o, BaseModel):
                 return o.model_dump(mode="json")
             if isinstance(o, datetime):
@@ -103,7 +110,7 @@ class ScenarioRunResult(BaseModel):
                 return {k: _serialize_obj(v) for k, v in o.items()}
             return str(o)
 
-        return {
+        base: dict[str, Any] = {
             "scenario_name": self.scenario_name,
             "scenario_id": self.scenario_id,
             "description": self.description,
@@ -123,12 +130,36 @@ class ScenarioRunResult(BaseModel):
             "incidents_count": len(self.incidents),
         }
 
-    def to_json(self, indent: int = 2) -> str:
+        if include_evidence:
+            base["evidence"] = {
+                "events": [_serialize_obj(e) for e in self.events],
+                "authorization_results": [_serialize_obj(a) for a in self.authorization_results],
+                "signals": [_serialize_obj(s) for s in self.signals],
+                "propagation_result": _serialize_obj(self.propagation_result),
+                "risk_assessment": _serialize_obj(self.risk_assessment),
+                "blast_radius": _serialize_obj(self.blast_radius),
+                "containment_plan": _serialize_obj(self.containment_plan),
+                "incident_result": _serialize_obj(self.incident_result),
+                "incidents": [_serialize_obj(i) for i in self.incidents],
+            }
+
+        return base
+
+    def to_json(self, indent: int = 2, include_evidence: bool = False) -> str:
         """Serialize summary and metrics to JSON string."""
-        return json.dumps(self.to_dict(), indent=indent)
+        return json.dumps(self.to_dict(include_evidence=include_evidence), indent=indent)
 
     def format_cli_summary(self) -> str:
         """Format a human-readable CLI summary."""
+        cont_status = self.summary.get("containment_status", "NO_ACTION")
+        preserved = self.summary.get("preserved_healthy_nodes", [])
+        if cont_status in ("NO_ACTION", "NO_ACTION_REQUIRED") or not self.containment_plan:
+            preservation_str = "None disrupted (normal operation / no containment needed)"
+        elif preserved:
+            preservation_str = ", ".join(preserved)
+        else:
+            preservation_str = "None (full agent isolation / 0 preserved downstream)"
+
         lines = [
             f"================================================================================",
             f" SCENARIO: {self.scenario_name} ({self.scenario_id})",
@@ -143,7 +174,7 @@ class ScenarioRunResult(BaseModel):
             f" Evaluated Threat Risk:      {self.summary.get('risk_score', 0.0)} ({self.summary.get('risk_level', 'NONE')})",
             f" Blast Radius Score / Nodes: {self.summary.get('blast_coverage_score', 0.0)} ({self.summary.get('blast_affected_count', 0)} affected)",
             f" Advisory Containment:       {self.summary.get('primary_containment_action', 'NONE')} (Requires Approval: True, Executed: False)",
-            f" Preserved Healthy Agents:   {', '.join(self.summary.get('preserved_healthy_nodes', [])) or 'All healthy'}",
+            f" Preserved Healthy Agents:   {preservation_str}",
             f" Correlated Incidents:       {len(self.incidents)}",
             f" Ground Truth Match:         {'PASS' if self.ground_truth.get('all_rules_detected', True) else 'DEVIATION'}",
             f"================================================================================",
@@ -446,35 +477,36 @@ class ScenarioRunner:
 
         counts = {"events": 0, "signals": 0, "incidents": 0, "analysis": 0}
 
-        if events:
-            evt_repo.save_batch(events)
-            counts["events"] = len(events)
+        with self.db_manager.transaction() as cursor:
+            if events:
+                evt_repo.save_batch(events, cursor=cursor)
+                counts["events"] = len(events)
 
-        if signals:
-            sig_repo.save_batch(signals)
-            counts["signals"] = len(signals)
+            if signals:
+                sig_repo.save_batch(signals, cursor=cursor)
+                counts["signals"] = len(signals)
 
-        for inc in incidents:
-            inc_repo.save(inc)
-            counts["incidents"] += 1
+            for inc in incidents:
+                inc_repo.save(inc, cursor=cursor)
+                counts["incidents"] += 1
 
-        if prop_res:
-            analysis_repo.save_propagation(prop_res)
-            for path in prop_res.paths:
-                analysis_repo.save_attack_path(path)
-            counts["analysis"] += 1
+            if prop_res:
+                analysis_repo.save_propagation(prop_res, cursor=cursor)
+                for path in prop_res.paths:
+                    analysis_repo.save_attack_path(path, cursor=cursor)
+                counts["analysis"] += 1
 
-        if risk_res:
-            analysis_repo.save_risk_assessment(risk_res)
-            counts["analysis"] += 1
+            if risk_res:
+                analysis_repo.save_risk_assessment(risk_res, cursor=cursor)
+                counts["analysis"] += 1
 
-        if blast_res:
-            analysis_repo.save_blast_radius(blast_res)
-            counts["analysis"] += 1
+            if blast_res:
+                analysis_repo.save_blast_radius(blast_res, cursor=cursor)
+                counts["analysis"] += 1
 
-        if containment_plan:
-            analysis_repo.save_containment_plan(containment_plan)
-            counts["analysis"] += 1
+            if containment_plan:
+                analysis_repo.save_containment_plan(containment_plan, cursor=cursor)
+                counts["analysis"] += 1
 
         return counts
 
@@ -506,7 +538,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--json",
         "-j",
         action="store_true",
-        help="Output results in JSON format.",
+        help="Output summary results in JSON format.",
+    )
+    parser.add_argument(
+        "--json-detail",
+        action="store_true",
+        help="Output comprehensive results including raw events, signals, and evidence in JSON format.",
     )
     return parser
 
@@ -517,11 +554,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     runner = ScenarioRunner()
+    include_evidence = bool(args.json_detail)
+    is_json = bool(args.json or args.json_detail)
 
     if args.all:
         results = runner.run_all()
-        if args.json:
-            out = {k: v.to_dict() for k, v in results.items()}
+        if is_json:
+            out = {k: v.to_dict(include_evidence=include_evidence) for k, v in results.items()}
             print(json.dumps(out, indent=2))
         else:
             print("\n================================================================================")
@@ -553,8 +592,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {ex}", file=sys.stderr)
             return 1
 
-        if args.json:
-            print(res.to_json())
+        if is_json:
+            print(res.to_json(include_evidence=include_evidence))
         else:
             print(res.format_cli_summary())
         return 0

@@ -61,6 +61,11 @@ class SimulationEnvironment:
         self._sim_clock += self._clock_step
         return ts
 
+    def advance_clock(self, seconds: int | float = 1) -> datetime:
+        """Advance the simulation clock by the specified number of seconds."""
+        self._sim_clock += timedelta(seconds=seconds)
+        return self._sim_clock
+
     def reset_clock(self) -> None:
         """Reset the simulation clock to its initial value."""
         self._sim_clock = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)

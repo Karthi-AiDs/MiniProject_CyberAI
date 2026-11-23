@@ -74,16 +74,22 @@ class SignalRepository(BaseRepository):
         )
         return self._deserialize(SecuritySignal, raw_payload)
 
-    def save(self, signal: SecuritySignal) -> SecuritySignal:
+    def save(
+        self, signal: SecuritySignal, cursor: sqlite3.Cursor | None = None
+    ) -> SecuritySignal:
         """Persist a single SecuritySignal idempotently.
 
         Raises:
             RecordConflictError: If a conflicting record with the same signal_id exists.
         """
-        with self.db.transaction() as cursor:
+        if cursor is not None:
             return self._save_single(cursor, signal)
+        with self.db.transaction() as cur:
+            return self._save_single(cur, signal)
 
-    def save_batch(self, signals: list[SecuritySignal]) -> list[SecuritySignal]:
+    def save_batch(
+        self, signals: list[SecuritySignal], cursor: sqlite3.Cursor | None = None
+    ) -> list[SecuritySignal]:
         """Persist a batch of SecuritySignal objects atomically in a single transaction.
 
         If any insertion fails or internal conflict is detected, the entire batch rolls back.
@@ -110,9 +116,10 @@ class SignalRepository(BaseRepository):
             seen_signals[sig.signal_id] = sig
             unique_signals.append(sig)
 
-        with self.db.transaction() as cursor:
-            persisted = [self._save_single(cursor, sig) for sig in unique_signals]
-        return persisted
+        if cursor is not None:
+            return [self._save_single(cursor, sig) for sig in unique_signals]
+        with self.db.transaction() as cur:
+            return [self._save_single(cur, sig) for sig in unique_signals]
 
     def get_by_id(self, signal_id: str) -> SecuritySignal | None:
         """Retrieve a SecuritySignal by its unique ID. Returns None if not found."""

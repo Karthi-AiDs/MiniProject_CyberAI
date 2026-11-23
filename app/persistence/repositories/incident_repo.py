@@ -133,18 +133,24 @@ class IncidentRepository(BaseRepository):
         return self._deserialize_incident(raw_payload)
 
     def save(
-        self, incident: Incident | CorrelatedIncident
+        self,
+        incident: Incident | CorrelatedIncident,
+        cursor: sqlite3.Cursor | None = None,
     ) -> Incident | CorrelatedIncident:
         """Persist an Incident or CorrelatedIncident idempotently.
 
         Raises:
             RecordConflictError: If a conflicting record with the same incident_id exists.
         """
-        with self.db.transaction() as cursor:
+        if cursor is not None:
             return self._save_single(cursor, incident)
+        with self.db.transaction() as cur:
+            return self._save_single(cur, incident)
 
     def save_batch(
-        self, incidents: list[Incident | CorrelatedIncident]
+        self,
+        incidents: list[Incident | CorrelatedIncident],
+        cursor: sqlite3.Cursor | None = None,
     ) -> list[Incident | CorrelatedIncident]:
         """Persist a batch of incidents atomically in a single transaction.
 
@@ -169,9 +175,10 @@ class IncidentRepository(BaseRepository):
             seen_incidents[inc.incident_id] = inc
             unique_incidents.append(inc)
 
-        with self.db.transaction() as cursor:
-            persisted = [self._save_single(cursor, inc) for inc in unique_incidents]
-        return persisted
+        if cursor is not None:
+            return [self._save_single(cursor, inc) for inc in unique_incidents]
+        with self.db.transaction() as cur:
+            return [self._save_single(cur, inc) for inc in unique_incidents]
 
     def get_by_id(self, incident_id: str) -> Incident | CorrelatedIncident | None:
         """Retrieve an incident by ID. Reconstructs CorrelatedIncident or Incident."""

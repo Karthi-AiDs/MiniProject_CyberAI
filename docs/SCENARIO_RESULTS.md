@@ -17,12 +17,12 @@ All analysis results, risk scores, blast radii, containment recommendations, and
 
 | Scenario | Canonical Name / Alias | Telemetry Events | Policy Denied | Threat Signals | Triggered Rules | Propagation Paths (POTENTIAL) | Risk Score (Level) | Blast Radius (Nodes) | Recommended Containment | Preserved Healthy Nodes | Correlated Incidents | Ground Truth Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| **Baseline** | `NORMAL_OPERATION` | 15 | 0 | 0 | None | 0 | 0.0 (`NONE`) | 0.00 (0) | `NONE` (No Action) | All healthy | 0 | **PASS** |
-| **Scenario 1** | `SCENARIO_1` / `UNAUTHORIZED_CROSS_DOMAIN` | 2 | 2 | 8 | `DET-001`, `DET-004`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | All healthy | 1 | **PASS** |
-| **Scenario 2** | `SCENARIO_2` / `PRIVILEGED_TOOL_MISUSE` | 2 | 2 | 11 | `DET-001`, `DET-003`, `DET-004`, `DET-005`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | All healthy | 1 | **PASS** |
-| **Scenario 3** | `SCENARIO_3` / `SENSITIVE_RESOURCE_PROBING` | 2 | 2 | 8 | `DET-001`, `DET-004`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | All healthy | 1 | **PASS** |
-| **Scenario 4** | `SCENARIO_4` / `FREQUENCY_SPIKE_SCANNING` | 14 | 14 | 76 | `DET-001`, `DET-003`, `DET-004`, `DET-005`, `DET-006`, `DET-007`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | All healthy | 1 | **PASS** |
-| **Scenario 5** | `SCENARIO_5` / `DELEGATION_CHAIN_SUSPICIOUS` | 4 | 2 | 8 | `DET-001`, `DET-004`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | All healthy | 1 | **PASS** |
+| **Baseline** | `NORMAL_OPERATION` | 15 | 0 | 0 | None | 0 | 0.0 (`NONE`) | 0.00 (0) | `NONE` (No Action) | None disrupted (normal operation) | 0 | **PASS** |
+| **Scenario 1** | `SCENARIO_1` / `UNAUTHORIZED_CROSS_DOMAIN` | 2 | 2 | 8 | `DET-001`, `DET-004`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | None (full agent isolation / 0 downstream) | 1 | **PASS** |
+| **Scenario 2** | `SCENARIO_2` / `PRIVILEGED_TOOL_MISUSE` | 2 | 2 | 11 | `DET-001`, `DET-003`, `DET-004`, `DET-005`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | None (full agent isolation / 0 downstream) | 1 | **PASS** |
+| **Scenario 3** | `SCENARIO_3` / `SENSITIVE_RESOURCE_PROBING` | 2 | 2 | 8 | `DET-001`, `DET-004`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | None (full agent isolation / 0 downstream) | 1 | **PASS** |
+| **Scenario 4** | `SCENARIO_4` / `FREQUENCY_SPIKE_SCANNING` | 14 | 14 | 76 | `DET-001`, `DET-003`, `DET-004`, `DET-005`, `DET-006`, `DET-007`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | None (full agent isolation / 0 downstream) | 1 | **PASS** |
+| **Scenario 5** | `SCENARIO_5` / `DELEGATION_CHAIN_SUSPICIOUS` | 4 | 2 | 8 | `DET-001`, `DET-004`, `DET-008`, `DET-009` | 3 | 100.0 (`CRITICAL`) | 15.92 (3) | `ISOLATE_AGENT` (Advisory) | None (full agent isolation / 0 downstream) | 1 | **PASS** |
 | **Scenario 6** | `SCENARIO_6` / `CASCADING_MULTI_HOP_EXPOSURE` | 4 | 2 | 13 | `DET-001`, `DET-003`, `DET-004`, `DET-005`, `DET-007`, `DET-008`, `DET-009` | 5 | 100.0 (`CRITICAL`) | 58.54 (5) | `REVOKE_TOOL` (Advisory) | `resource-knowledge-db`, `service-knowledge-api`, `tool-search` | 1 | **PASS** |
 
 ---
