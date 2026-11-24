@@ -43,14 +43,14 @@ def list_analysis_results(
     if kind == "attack-paths":
         return repo.list_attack_paths(source_id=source_id, limit=limit)
     elif kind == "propagation":
-        items = repo.list_propagations(source_id=source_id, limit=limit)
-        return [{"result_id": item_id, "result": result} for item_id, result in items]
+        prop_items = repo.list_propagations(source_id=source_id, limit=limit)
+        return [{"result_id": item_id, "result": result} for item_id, result in prop_items]
     elif kind == "risk":
-        items = repo.list_risk_assessments(source_id=source_id, limit=limit)
-        return [{"assessment_id": item_id, "result": result} for item_id, result in items]
+        risk_items = repo.list_risk_assessments(source_id=source_id, limit=limit)
+        return [{"assessment_id": item_id, "result": result} for item_id, result in risk_items]
     elif kind == "blast-radius":
-        items = repo.list_blast_radius(source_id=source_id, limit=limit)
-        return [{"analysis_id": item_id, "result": result} for item_id, result in items]
+        blast_items = repo.list_blast_radius(source_id=source_id, limit=limit)
+        return [{"analysis_id": item_id, "result": result} for item_id, result in blast_items]
     return []
 
 

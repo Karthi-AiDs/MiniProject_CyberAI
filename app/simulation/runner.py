@@ -343,7 +343,7 @@ class ScenarioRunner:
                 RiskAssessmentRequest(
                     source_id=threat_source,
                     signals=signals,
-                    propagation_result=prop_res,
+                    propagation=prop_res,
                 )
             )
 
@@ -384,6 +384,12 @@ class ScenarioRunner:
         )
         preserved_healthy = containment_plan.preserved_healthy_nodes if containment_plan else []
 
+        blast_affected = (
+            getattr(blast_res, "affected_count", len(getattr(blast_res, "affected_nodes", [])))
+            if blast_res
+            else 0
+        )
+
         summary: dict[str, Any] = {
             "scenario": canonical_name,
             "events_count": len(events),
@@ -394,7 +400,7 @@ class ScenarioRunner:
             "risk_score": risk_res.risk_score if risk_res else 0.0,
             "risk_level": risk_res.risk_level.value if risk_res else "NONE",
             "blast_coverage_score": blast_res.score if blast_res else 0.0,
-            "blast_affected_count": blast_res.affected_count if blast_res else 0,
+            "blast_affected_count": blast_affected,
             "containment_status": containment_plan.status if containment_plan else "NO_ACTION",
             "primary_containment_action": primary_action_str,
             "preserved_healthy_nodes": preserved_healthy,

@@ -4,23 +4,25 @@
 **Repository:** `Karthi-AiDs/MiniProject_CyberAI`, branch `main`  
 **Baseline:** `54f3791` (`docs: queue Phase 16 integration and false-positive evaluation suite`).  
 **Implementation Commit:** `test(evaluation): implement Phase 16 integration and false-positive suite`  
-**Prior reported verification:** 727 passing tests.  
-**New test verification:** 760 passing tests (+33 new integration and evaluation tests), 0 failures, 0 skipped.  
+**Prior reported verification:** 760 passing tests.  
+**New test verification:** 761 passing tests (+1 new assertion test for rule detection coverage across all 27 cases), 0 failures, 0 skipped.  
+**Type checker verification:** `mypy app/ tests/evaluation/` — 0 errors across 96 source files.  
 **Bytecode compilation:** Clean `compileall` across all modules in `app/` and `tests/`.  
 **Delivery workflow:** ChatGPT specifies → Antigravity pulls, implements, tests, documents, commits and pushes → ChatGPT reviews.  
-**Scope Boundary:** Phase 16 completed. Phase 17 not started. Advisory-only containment strictly preserved.
+**Scope Boundary:** Phase 16 completed and reviewed. Phase 17 not started. Advisory-only containment strictly preserved.
 
 ---
 
 ## Verification Summary
 
-### 1. Test Suite Execution
+### 1. Test Suite Execution & Type Checking
 - **Command:** `python -m pytest tests/ -q`
-- **Results:** **760 passed, 1 warning in 16.70s** (0 failed, 0 skipped)
-- **New Test Files Added:**
+- **Results:** **761 passed, 1 warning in 18.27s** (0 failed, 0 skipped)
+- **Type Checking:** `mypy app/ tests/evaluation/` — **Success: no issues found in 96 source files**
+- **Test Files & Additions:**
   - `tests/integration/test_pipeline_persistence.py` (4 tests: multi-repository persistence atomicity & rollback)
   - `tests/integration/test_end_to_end_pipeline.py` (10 tests: end-to-end pipeline, advisory invariants, preservation reporting, evidence serialization)
-  - `tests/evaluation/test_evaluation_suite.py` (19 tests: confusion matrix calculations, zero-division safety, registry invariants, benign zero-FP, attack zero-FN, CLI)
+  - `tests/evaluation/test_evaluation_suite.py` (20 tests: confusion matrix calculations, zero-division safety, registry invariants, benign zero-FP, attack zero-FN, full rule detection coverage assertion, CLI)
 
 ### 2. Evaluation Suite Results (27 Labeled Cases: 14 Benign, 13 Attack)
 - **Command:** `python -m app.evaluation.cli --all --json`

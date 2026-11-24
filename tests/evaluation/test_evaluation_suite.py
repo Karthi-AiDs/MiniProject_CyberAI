@@ -50,26 +50,28 @@ class TestConfusionMatrixMetrics:
         assert m.f1_score == 1.0
 
     def test_zero_division_safety_empty_dataset(self):
-        """Zero counts produce 0.0 rather than ZeroDivisionError."""
+        """Zero counts produce None (null / N/A) rather than misleading 0.0 values."""
         m = ConfusionMatrixMetrics.calculate(tp=0, fp=0, tn=0, fn=0)
         assert m.total == 0
-        assert m.fpr == 0.0
-        assert m.fnr == 0.0
-        assert m.precision == 0.0
-        assert m.recall == 0.0
-        assert m.specificity == 0.0
-        assert m.accuracy == 0.0
-        assert m.f1_score == 0.0
+        assert m.fpr is None
+        assert m.fnr is None
+        assert m.precision is None
+        assert m.recall is None
+        assert m.specificity is None
+        assert m.accuracy is None
+        assert m.f1_score is None
 
     def test_zero_division_no_positives(self):
-        """All samples are negative (tn > 0, tp = 0, fp = 0, fn = 0)."""
+        """All samples are negative (tn > 0, tp = 0, fp = 0, fn = 0): positive metrics are None."""
         m = ConfusionMatrixMetrics.calculate(tp=0, fp=0, tn=10, fn=0)
         assert m.total == 10
         assert m.fpr == 0.0
         assert m.specificity == 1.0
-        assert m.precision == 0.0
-        assert m.recall == 0.0
-        assert m.f1_score == 0.0
+        assert m.accuracy == 1.0
+        assert m.precision is None
+        assert m.recall is None
+        assert m.fnr is None
+        assert m.f1_score is None
 
     def test_partial_classification_metrics(self):
         """Calculates correct rates for mixed outcomes."""
@@ -88,6 +90,7 @@ class TestConfusionMatrixMetrics:
         assert m.specificity == 0.7778
         assert m.fpr == 0.2222
         assert m.fnr == 0.2727
+        assert m.f1_score is not None
         assert round(m.f1_score, 4) == round(2 * 0.8 * (8/11) / (0.8 + 8/11), 4)
 
     def test_all_wrong_classification(self):
@@ -100,7 +103,7 @@ class TestConfusionMatrixMetrics:
         assert m.specificity == 0.0
         assert m.fpr == 1.0
         assert m.fnr == 1.0
-        assert m.f1_score == 0.0
+        assert m.f1_score is None
 
 
 class TestEvaluationCaseRegistry:
@@ -156,6 +159,7 @@ class TestEvaluationEngineExecution:
             assert res.rules_only_predicted_label == EvaluationLabel.BENIGN
             assert res.combined_classification_match is True
             assert res.rules_only_classification_match is True
+            assert res.expected_rules_detected is True, f"Case {res.case_id} failed expected rules check: {res.notes}"
 
     def test_attack_suite_zero_false_negatives(self):
         """All 13 attack cases are correctly detected as ATTACK by both classifiers."""
@@ -169,6 +173,16 @@ class TestEvaluationEngineExecution:
             assert res.rules_only_predicted_label == EvaluationLabel.ATTACK
             assert res.combined_classification_match is True
             assert res.rules_only_classification_match is True
+            assert res.expected_rules_detected is True, f"Attack {res.case_id} missed expected rules: {res.notes}"
+
+    def test_all_evaluation_cases_expected_rules_detected(self):
+        """All 27 evaluation cases successfully detect all expected rules with zero mismatches."""
+        engine = EvaluationEngine()
+        suite_res = engine.run_all()
+        for res in suite_res.case_results:
+            assert res.expected_rules_detected is True, (
+                f"Case {res.case_id} had missing expected rules. Notes: {res.notes}"
+            )
 
     def test_full_evaluation_suite_metrics(self):
         """Full suite execution yields perfect 1.0 F1 score and 0.0 FPR/FNR."""

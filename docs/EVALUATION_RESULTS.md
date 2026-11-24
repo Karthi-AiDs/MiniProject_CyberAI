@@ -81,3 +81,24 @@ The evaluation suite evaluated **27 independent cases** (14 benign and 13 attack
    - In all 13 attack scenarios, containment recommendations had `is_executed=False` and `requires_approval=True`.
 4. **Fast, Lightweight Evaluation**:
    - The entire 27-case evaluation suite runs in approximately **40 milliseconds**, making it suitable for continuous integration (CI) on every commit.
+
+---
+
+## 5. Phase 16 Review Adjustments and Verification
+
+### 5.1 Rule Semantics Alignment (`ATTACK_002`)
+In `SCENARIO_2` (`ATTACK_002`), `agent-research` attempts to access `tool-admin`. Because no authorization edge exists in the security graph between `agent-research` and `tool-admin`, the authorization policy denies access under `R-005` (Missing Relationship).
+- **Triggered Detection Rules:** `DET-001` (Unauthorized Access), `DET-003` (Unexpected Tool Invocation), `DET-005` (Privileged Administrative Operation), `DET-008` (Behavioral Baseline Deviation), and `DET-009` (Suspicious Relationship).
+- **Rule `DET-002` Semantics:** Rule `DET-002` (Permission Violation) strictly fires on denials under `R-007` (where an authorized edge exists and is active, but the requested permission scope is disallowed). Permission escalation on an existing edge is evaluated in `ATTACK_007`.
+- **Status:** Expected rules for `ATTACK_002` were updated to `["DET-001", "DET-003", "DET-005", "DET-008", "DET-009"]`, achieving 100% rule detection coverage across all 27 cases.
+
+### 5.2 Zero-Division Metric Representation (`null` / `N/A`)
+When metric denominators evaluate to zero (such as precision on an all-negative dataset or empty evaluation slice), the metrics are mathematically undefined.
+- Rather than displaying a misleading `0.00%` / `0.0000`, the metrics model (`ConfusionMatrixMetrics`) now returns `None` (`null` in JSON output, `"N/A"` in formatted CLI tables).
+- Verified via zero-division safety test cases in `tests/evaluation/test_evaluation_suite.py`.
+
+### 5.3 Automated Verification and Type Checking
+- **Pytest Suite:** 761 passed, 0 failed, 0 skipped in 18.27s (including new `test_all_evaluation_cases_expected_rules_detected`).
+- **Mypy Type Checking:** Ran `mypy app/ tests/evaluation/` — **Success: no issues found in 96 source files**.
+- **Advisory Containment Invariants:** Strict invariant `is_executed=False` and `requires_approval=True` verified across all containment plans.
+

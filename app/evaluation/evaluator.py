@@ -146,7 +146,7 @@ class EvaluationEngine:
                 RiskAssessmentRequest(
                     source_id=threat_source,
                     signals=signals,
-                    propagation_result=prop_res,
+                    propagation=prop_res,
                 )
             )
             risk_score = risk_res.risk_score

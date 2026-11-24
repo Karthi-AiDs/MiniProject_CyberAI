@@ -78,42 +78,43 @@ class ConfusionMatrixMetrics(BaseModel):
     fp: int = 0  # False Positives
     tn: int = 0  # True Negatives
     fn: int = 0  # False Negatives
-    fpr: float = 0.0  # False Positive Rate: FP / (FP + TN)
-    fnr: float = 0.0  # False Negative Rate: FN / (TP + FN)
-    precision: float = 0.0  # TP / (TP + FP)
-    recall: float = 0.0  # Sensitivity / TPR: TP / (TP + FN)
-    specificity: float = 0.0  # Specificity / TNR: TN / (TN + FP)
-    accuracy: float = 0.0  # (TP + TN) / Total
-    f1_score: float = 0.0  # Harmonic mean of precision and recall
+    fpr: float | None = None  # False Positive Rate: FP / (FP + TN)
+    fnr: float | None = None  # False Negative Rate: FN / (TP + FN)
+    precision: float | None = None  # TP / (TP + FP)
+    recall: float | None = None  # Sensitivity / TPR: TP / (TP + FN)
+    specificity: float | None = None  # Specificity / TNR: TN / (TN + FP)
+    accuracy: float | None = None  # (TP + TN) / Total
+    f1_score: float | None = None  # Harmonic mean of precision and recall
 
     @classmethod
     def calculate(cls, tp: int, fp: int, tn: int, fn: int) -> "ConfusionMatrixMetrics":
-        """Compute metrics with defensive zero-division handling."""
+        """Compute metrics with explicit null / N/A handling for undefined denominators."""
         total = tp + fp + tn + fn
-        fpr = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
-        fnr = float(fn / (tp + fn)) if (tp + fn) > 0 else 0.0
-        precision = float(tp / (tp + fp)) if (tp + fp) > 0 else 0.0
-        recall = float(tp / (tp + fn)) if (tp + fn) > 0 else 0.0
-        specificity = float(tn / (tn + fp)) if (tn + fp) > 0 else 0.0
-        accuracy = float((tp + tn) / total) if total > 0 else 0.0
-        f1_score = (
-            float(2 * precision * recall / (precision + recall))
-            if (precision + recall) > 0
-            else 0.0
-        )
+        fpr = round(float(fp / (fp + tn)), 4) if (fp + tn) > 0 else None
+        fnr = round(float(fn / (tp + fn)), 4) if (tp + fn) > 0 else None
+        precision = round(float(tp / (tp + fp)), 4) if (tp + fp) > 0 else None
+        recall = round(float(tp / (tp + fn)), 4) if (tp + fn) > 0 else None
+        specificity = round(float(tn / (tn + fp)), 4) if (tn + fp) > 0 else None
+        accuracy = round(float((tp + tn) / total), 4) if total > 0 else None
+
+        if precision is not None and recall is not None and (precision + recall) > 0:
+            f1_score = round(float(2 * precision * recall / (precision + recall)), 4)
+        else:
+            f1_score = None
+
         return cls(
             total=total,
             tp=tp,
             fp=fp,
             tn=tn,
             fn=fn,
-            fpr=round(fpr, 4),
-            fnr=round(fnr, 4),
-            precision=round(precision, 4),
-            recall=round(recall, 4),
-            specificity=round(specificity, 4),
-            accuracy=round(accuracy, 4),
-            f1_score=round(f1_score, 4),
+            fpr=fpr,
+            fnr=fnr,
+            precision=precision,
+            recall=recall,
+            specificity=specificity,
+            accuracy=accuracy,
+            f1_score=f1_score,
         )
 
 
@@ -158,6 +159,12 @@ class EvaluationSuiteResult(BaseModel):
 
     def format_cli_summary(self) -> str:
         """Format an evaluation report for terminal presentation."""
+        def _fmt_pct(val: float | None) -> str:
+            return f"{val * 100:.2f}%" if val is not None else "N/A"
+
+        def _fmt_score(val: float | None) -> str:
+            return f"{val:.4f}" if val is not None else "N/A"
+
         lines = [
             "================================================================================",
             " CYBERSENTINEL — AUTOMATED INTEGRATION & EVALUATION SUITE (PHASE 16)",
@@ -168,16 +175,16 @@ class EvaluationSuiteResult(BaseModel):
             "1. COMBINED CLASSIFIER (Policy Denial OR Detection Signal):",
             f"   Total Cases:   {self.combined_metrics.total}",
             f"   TP: {self.combined_metrics.tp:<4} | FP: {self.combined_metrics.fp:<4} | TN: {self.combined_metrics.tn:<4} | FN: {self.combined_metrics.fn:<4}",
-            f"   FPR: {self.combined_metrics.fpr * 100:.2f}%  | FNR: {self.combined_metrics.fnr * 100:.2f}%",
-            f"   Precision: {self.combined_metrics.precision * 100:.2f}% | Recall: {self.combined_metrics.recall * 100:.2f}% | Specificity: {self.combined_metrics.specificity * 100:.2f}%",
-            f"   Accuracy:  {self.combined_metrics.accuracy * 100:.2f}% | F1-Score: {self.combined_metrics.f1_score:.4f}",
+            f"   FPR: {_fmt_pct(self.combined_metrics.fpr):<10} | FNR: {_fmt_pct(self.combined_metrics.fnr):<10}",
+            f"   Precision: {_fmt_pct(self.combined_metrics.precision):<10} | Recall: {_fmt_pct(self.combined_metrics.recall):<10} | Specificity: {_fmt_pct(self.combined_metrics.specificity):<10}",
+            f"   Accuracy:  {_fmt_pct(self.combined_metrics.accuracy):<10} | F1-Score: {_fmt_score(self.combined_metrics.f1_score):<10}",
             "",
             "2. RULES-ONLY CLASSIFIER (Threat Detection Signal Only):",
             f"   Total Cases:   {self.rules_only_metrics.total}",
             f"   TP: {self.rules_only_metrics.tp:<4} | FP: {self.rules_only_metrics.fp:<4} | TN: {self.rules_only_metrics.tn:<4} | FN: {self.rules_only_metrics.fn:<4}",
-            f"   FPR: {self.rules_only_metrics.fpr * 100:.2f}%  | FNR: {self.rules_only_metrics.fnr * 100:.2f}%",
-            f"   Precision: {self.rules_only_metrics.precision * 100:.2f}% | Recall: {self.rules_only_metrics.recall * 100:.2f}% | Specificity: {self.rules_only_metrics.specificity * 100:.2f}%",
-            f"   Accuracy:  {self.rules_only_metrics.accuracy * 100:.2f}% | F1-Score: {self.rules_only_metrics.f1_score:.4f}",
+            f"   FPR: {_fmt_pct(self.rules_only_metrics.fpr):<10} | FNR: {_fmt_pct(self.rules_only_metrics.fnr):<10}",
+            f"   Precision: {_fmt_pct(self.rules_only_metrics.precision):<10} | Recall: {_fmt_pct(self.rules_only_metrics.recall):<10} | Specificity: {_fmt_pct(self.rules_only_metrics.specificity):<10}",
+            f"   Accuracy:  {_fmt_pct(self.rules_only_metrics.accuracy):<10} | F1-Score: {_fmt_score(self.rules_only_metrics.f1_score):<10}",
             "",
             "--------------------------------------------------------------------------------",
             f"{'Case ID':<12} | {'Ground Truth':<8} | {'Events':<6} | {'Denied':<6} | {'Signals':<7} | {'Rules':<20} | {'Combined':<8} | {'Rules-Only'}",

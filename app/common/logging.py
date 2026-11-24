@@ -8,6 +8,7 @@ Every log entry includes structured fields for filtering and analysis.
 import logging
 import json
 from datetime import datetime, timezone
+from typing import Any
 
 
 class StructuredFormatter(logging.Formatter):
@@ -64,7 +65,7 @@ def security_log(
     level: int = logging.INFO,
 ) -> None:
     """Emit a structured security log entry with domain-specific fields."""
-    extra = {}
+    extra: dict[str, Any] = {}
     if event_type is not None:
         extra["event_type"] = event_type
     if source is not None:
