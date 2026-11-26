@@ -116,6 +116,10 @@ def attribute_threat_evidence(
     - Never treats non-agent nodes (tools, services, resources) or unknown IDs as agent sources.
     - Uses event_id metadata fallback only when signal.evidence['source_id'] is absent/empty
       and the linked event's source_id is a valid graph AGENT node.
+    - When both source_id and a linked event_id are present, verifies they refer to the
+      same agent; mismatched signals are quarantined to unassigned_signal_ids with a
+      diagnostic and never leak another agent's event into a source's bundle.
+    - Genuine eventless signals with a valid agent source_id are still attributed normally.
     """
     event_by_id: dict[str, RuntimeEvent] = {e.event_id: e for e in events}
     signals_by_source: dict[str, list[SecuritySignal]] = {}
@@ -127,20 +131,25 @@ def attribute_threat_evidence(
     for sig in signals:
         evidence = sig.evidence if isinstance(sig.evidence, dict) else {}
         raw_src = evidence.get("source_id")
+        ev_id = evidence.get("event_id")
+        linked_ev = event_by_id.get(ev_id) if isinstance(ev_id, str) and ev_id else None
         attributed_src: str | None = None
 
         if raw_src is not None and raw_src != "":
-            if _is_valid_agent_node(graph, raw_src):
-                attributed_src = str(raw_src)
-            else:
+            if not _is_valid_agent_node(graph, raw_src):
                 unassigned_signals.append(sig.signal_id)
                 diagnostics.append(
                     f"Signal '{sig.signal_id}' has unattributable or non-agent source_id '{raw_src}'; excluded from per-source analysis."
                 )
                 continue
+            if linked_ev is not None and linked_ev.source_id != str(raw_src):
+                unassigned_signals.append(sig.signal_id)
+                diagnostics.append(
+                    f"Signal '{sig.signal_id}' has mismatched source_id '{raw_src}' vs linked event '{linked_ev.event_id}' source_id '{linked_ev.source_id}'; quarantined as unattributable."
+                )
+                continue
+            attributed_src = str(raw_src)
         else:
-            ev_id = evidence.get("event_id")
-            linked_ev = event_by_id.get(ev_id) if isinstance(ev_id, str) else None
             if linked_ev is not None and _is_valid_agent_node(graph, linked_ev.source_id):
                 attributed_src = linked_ev.source_id
             else:
@@ -176,17 +185,8 @@ def attribute_threat_evidence(
             denials_by_source.get(src, []),
             key=lambda d: (d.decision_timestamp, d.source_id, d.target_id, d.rule_id),
         )
-        referenced_event_ids = {
-            str(s.evidence["event_id"])
-            for s in src_sigs
-            if isinstance(s.evidence, dict) and isinstance(s.evidence.get("event_id"), str)
-        }
         src_events = sorted(
-            [
-                ev
-                for ev in events
-                if ev.source_id == src or ev.event_id in referenced_event_ids
-            ],
+            [ev for ev in events if ev.source_id == src],
             key=lambda e: (e.timestamp, e.event_id),
         )
         bundles[src] = SourceEvidenceBundle(

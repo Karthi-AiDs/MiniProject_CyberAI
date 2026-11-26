@@ -310,6 +310,80 @@ class TestMultiSourceAttributionAndIsolation:
         assert res.expected_rules_detected is True
         assert res.containment_status == "RECOMMENDED"
 
+    def test_mismatched_source_and_event_id_is_quarantined_and_never_leaks_events(self):
+        """Signal with mismatched source_id vs linked event.source_id is quarantined."""
+        env = build_default_environment()
+        graph = GraphBuilder(env).build()
+        events = _build_two_agent_events()
+        t0 = events[0].timestamp
+
+        # Mismatched signal: claims RESEARCH_ID but points to ANALYSIS_ID's event
+        sig_mismatch = SecuritySignal(
+            signal_id="sig-mismatch-src-evt",
+            rule_id="DET-001",
+            category=SignalCategory.UNAUTHORIZED_ACCESS,
+            severity=RiskLevel.HIGH,
+            score=70.0,
+            description="Mismatched source_id and event_id",
+            evidence={"source_id": RESEARCH_ID, "event_id": "evt-ms-analysis-1"},
+            timestamp=t0,
+        )
+        # Genuine eventless signal for RESEARCH_ID (must still be attributed)
+        sig_eventless = SecuritySignal(
+            signal_id="sig-eventless-research",
+            rule_id="DET-006",
+            category=SignalCategory.FREQUENCY_SPIKE,
+            severity=RiskLevel.MEDIUM,
+            score=50.0,
+            description="Eventless frequency spike",
+            evidence={"source_id": RESEARCH_ID},
+            timestamp=t0 + timedelta(seconds=1),
+        )
+        # Missing source_id with valid linked event_id fallback to ANALYSIS_ID
+        sig_fallback = SecuritySignal(
+            signal_id="sig-fallback-analysis",
+            rule_id="DET-004",
+            category=SignalCategory.SENSITIVE_RESOURCE,
+            severity=RiskLevel.CRITICAL,
+            score=80.0,
+            description="Fallback via linked event_id",
+            evidence={"event_id": "evt-ms-analysis-1"},
+            timestamp=t0 + timedelta(seconds=2),
+        )
+
+        attr = attribute_threat_evidence(
+            graph=graph,
+            events=events,
+            signals=[sig_mismatch, sig_eventless, sig_fallback],
+            auth_results=[],
+        )
+
+        assert attr.source_ids == [ANALYSIS_ID, RESEARCH_ID]
+        assert attr.unassigned_signal_ids == ["sig-mismatch-src-evt"]
+        assert any("mismatched source_id" in d for d in attr.diagnostics)
+
+        # Verify strict cross-source event and signal isolation
+        assert [s.signal_id for s in attr.bundles[RESEARCH_ID].signals] == ["sig-eventless-research"]
+        assert [e.event_id for e in attr.bundles[RESEARCH_ID].events] == ["evt-ms-research-1"]
+        assert "evt-ms-analysis-1" not in [e.event_id for e in attr.bundles[RESEARCH_ID].events]
+
+        assert [s.signal_id for s in attr.bundles[ANALYSIS_ID].signals] == ["sig-fallback-analysis"]
+        assert [e.event_id for e in attr.bundles[ANALYSIS_ID].events] == ["evt-ms-analysis-1"]
+
+        # Verify end-to-end run_multi_source_analysis preserves isolation
+        multi = run_multi_source_analysis(
+            graph=graph,
+            events=events,
+            signals=[sig_mismatch, sig_eventless, sig_fallback],
+            auth_results=[],
+        )
+        by_src = {a.source_id: a for a in multi.source_analyses}
+        assert by_src[RESEARCH_ID].signal_ids == ["sig-eventless-research"]
+        assert by_src[RESEARCH_ID].event_ids == ["evt-ms-research-1"]
+        assert by_src[ANALYSIS_ID].signal_ids == ["sig-fallback-analysis"]
+        assert by_src[ANALYSIS_ID].event_ids == ["evt-ms-analysis-1"]
+        assert multi.unassigned_signal_ids == ["sig-mismatch-src-evt"]
+
 
 class TestMultiSourcePersistenceAndRollback:
     """Atomic all-source persistence, retrieval without duplication, and failure rollback."""
