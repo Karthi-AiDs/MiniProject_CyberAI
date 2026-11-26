@@ -64,7 +64,7 @@ from app.simulation.scenarios import (
     get_scenario_metadata,
     run_scenario,
 )
-from app.simulation.setup import NOTIFICATION_ID, build_default_environment
+from app.simulation.setup import NOTIFICATION_ID, PLANNER_ID, build_default_environment
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -201,26 +201,14 @@ class ScenarioRunResult(BaseModel):
         return "\n".join(lines)
 
 
-def should_evaluate_authorization(
+def _should_evaluate_authorization(
     event: RuntimeEvent,
     graph: Any,
     baseline_service: BaselineService,
     *,
-    allow_notification_telemetry: bool = False,
+    trusted_notification_event_ids: frozenset[str] = frozenset(),
 ) -> bool:
-    """Determine whether a runtime event represents an agent access request requiring policy evaluation.
-
-    Every agent-originated access request is evaluated against the configured policy graph
-    regardless of baseline expected-target membership, low target sensitivity, or caller-supplied
-    RuntimeEvent.context fields.
-
-    Narrow non-request telemetry exemptions:
-    1. Non-agent sources (internal downstream tool/service hops).
-    2. Routine delegation reply MESSAGEs along an enabled reverse DELEGATES_TO configured
-       relationship (with no elevated permission override).
-    3. Trusted simulation-harness notification dispatch MESSAGEs from PLANNER_ID to
-       NOTIFICATION_ID, enabled only via explicit harness flag (never via event.context).
-    """
+    """Internal authorization selector supporting trusted canonical-harness event IDs."""
     if event.source_type != NodeType.AGENT and event.source_type != NodeType.AGENT.value:
         return False
 
@@ -239,10 +227,11 @@ def should_evaluate_authorization(
         ):
             return False
 
-    # 2. Narrow exemption: trusted harness-level notification telemetry (never via event.context)
+    # 2. Narrow exemption: exact event IDs emitted by the trusted canonical harness
     if (
-        allow_notification_telemetry
+        event.event_id in trusted_notification_event_ids
         and is_plain_message
+        and event.source_id == PLANNER_ID
         and event.target_id == NOTIFICATION_ID
         and not graph.get_configured_relationships(
             source_id=event.source_id, target_id=event.target_id
@@ -253,6 +242,22 @@ def should_evaluate_authorization(
         return False
 
     return True
+
+
+def should_evaluate_authorization(
+    event: RuntimeEvent,
+    graph: Any,
+    baseline_service: BaselineService,
+) -> bool:
+    """Determine whether a runtime event represents an agent access request requiring policy evaluation.
+
+    Every agent-originated access request is evaluated against the configured policy graph
+    regardless of baseline expected-target membership, low target sensitivity, scenario name,
+    or caller-supplied RuntimeEvent.context fields.
+
+    Public callers cannot pass any flag to bypass notification authorization.
+    """
+    return _should_evaluate_authorization(event, graph, baseline_service)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -300,7 +305,19 @@ class ScenarioRunner:
         # 3. Generate simulation telemetry events
         events = run_scenario(sim_env, canonical_name)
 
-        return self.run_events(
+        # Trust canonical notification telemetry ONLY when ScenarioRunner itself
+        # instantiated the default environment and ran canonical NORMAL_OPERATION.
+        trusted_notif_ids: frozenset[str] = frozenset()
+        if env is None and canonical_name == "NORMAL_OPERATION":
+            trusted_notif_ids = frozenset(
+                e.event_id
+                for e in events
+                if e.source_id == PLANNER_ID
+                and e.target_id == NOTIFICATION_ID
+                and e.action == "MESSAGE"
+            )
+
+        return self._run_events_internal(
             scenario_name=canonical_name,
             env=sim_env,
             events=events,
@@ -308,7 +325,7 @@ class ScenarioRunner:
             description=description,
             expected_rules=meta.get("expected_rules", []),
             is_attack=meta.get("is_attack", False),
-            allow_notification_telemetry=(canonical_name == "NORMAL_OPERATION"),
+            trusted_notification_event_ids=trusted_notif_ids,
         )
 
     def run_events(
@@ -321,7 +338,30 @@ class ScenarioRunner:
         description: str = "Custom synthetic event stream",
         expected_rules: list[str] | None = None,
         is_attack: bool = False,
-        allow_notification_telemetry: bool = False,
+    ) -> ScenarioRunResult:
+        """Execute the full security pipeline on a caller-provided event sequence."""
+        return self._run_events_internal(
+            scenario_name=scenario_name,
+            env=env,
+            events=events,
+            scenario_id=scenario_id,
+            description=description,
+            expected_rules=expected_rules,
+            is_attack=is_attack,
+            trusted_notification_event_ids=frozenset(),
+        )
+
+    def _run_events_internal(
+        self,
+        scenario_name: str,
+        env: SimulationEnvironment,
+        events: list[RuntimeEvent],
+        *,
+        scenario_id: str | None = None,
+        description: str = "Custom synthetic event stream",
+        expected_rules: list[str] | None = None,
+        is_attack: bool = False,
+        trusted_notification_event_ids: frozenset[str] = frozenset(),
     ) -> ScenarioRunResult:
         """Execute the full security pipeline on a provided event sequence."""
         canonical_name = scenario_name
@@ -338,11 +378,11 @@ class ScenarioRunner:
         auth_map: dict[str, AuthorizationResult] = {}
 
         for evt in events:
-            if should_evaluate_authorization(
+            if _should_evaluate_authorization(
                 evt,
                 graph,
                 baseline_service,
-                allow_notification_telemetry=allow_notification_telemetry,
+                trusted_notification_event_ids=trusted_notification_event_ids,
             ):
                 auth_req = AuthorizationRequest(
                     request_id=evt.event_id,

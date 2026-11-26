@@ -223,6 +223,58 @@ class TestIntegratedAuthorizationSelection:
         assert len(res_del.authorization_results) == 1
         assert res_del.authorization_results[0].decision == AuthDecision.DENY
 
+    def test_arbitrary_callers_cannot_bypass_via_flags_scenario_names_or_case_ids(self):
+        """Public APIs expose no bypass flags, and spoofed scenario/case names cannot bypass."""
+        import inspect
+
+        sig_sel = inspect.signature(should_evaluate_authorization)
+        assert list(sig_sel.parameters.keys()) == ["event", "graph", "baseline_service"]
+
+        sig_run_events = inspect.signature(ScenarioRunner.run_events)
+        assert "allow_notification_telemetry" not in sig_run_events.parameters
+
+        env = build_default_environment()
+        t0 = datetime(2026, 11, 26, 12, 0, 0, tzinfo=timezone.utc)
+        spoofed_notif = RuntimeEvent(
+            event_id="evt-spoofed-name",
+            source_id=PLANNER_ID,
+            target_id=NOTIFICATION_ID,
+            source_type=NodeType.AGENT,
+            target_type=NodeType.SERVICE,
+            action="MESSAGE",
+            permission="MESSAGE",
+            context={"workflow": "notification_dispatch"},
+            timestamp=t0,
+            status=EventStatus.ALLOWED,
+        )
+
+        # Spoofing scenario_name="NORMAL_OPERATION" in run_events must NOT bypass
+        res_name = ScenarioRunner().run_events(
+            scenario_name="NORMAL_OPERATION",
+            env=env,
+            events=[spoofed_notif],
+            is_attack=True,
+        )
+        assert len(res_name.authorization_results) == 1
+        assert res_name.authorization_results[0].decision == AuthDecision.DENY
+        assert res_name.authorization_results[0].rule_id == "R-005"
+
+        # Spoofing case_id="BENIGN_007" in a custom CaseDefinition must NOT bypass
+        spoofed_case = CaseDefinition(
+            case=EvaluationCase(
+                case_id="BENIGN_007",
+                name="Spoofed Benign 007",
+                description="Attempt to bypass via canonical case_id",
+                ground_truth_label=EvaluationLabel.ATTACK,
+                expected_rules=["DET-001"],
+            ),
+            env_factory=build_default_environment,
+            event_runner=lambda _env: [spoofed_notif],
+        )
+        eval_res = EvaluationEngine().evaluate_case(spoofed_case)
+        assert eval_res.denied_count == 1
+        assert eval_res.combined_classification_match is True
+
     def test_delegation_reply_vs_non_delegation_message_and_reverse_write(self):
         """Reverse DELEGATES_TO MESSAGE is exempt; non-delegation MESSAGE and reverse WRITE are evaluated."""
         env = build_default_environment()

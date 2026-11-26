@@ -46,7 +46,8 @@ from app.evaluation.models import (
 )
 from app.graph.builder import GraphBuilder
 from app.simulation.analysis import run_multi_source_analysis
-from app.simulation.runner import should_evaluate_authorization
+from app.simulation.runner import _should_evaluate_authorization
+from app.simulation.setup import NOTIFICATION_ID, PLANNER_ID
 
 
 class EvaluationEngine:
@@ -73,13 +74,28 @@ class EvaluationEngine:
         auth_results: list[AuthorizationResult] = []
         auth_map: dict[str, AuthorizationResult] = {}
 
-        allow_notification = case.case_id in ("BENIGN_000", "BENIGN_007")
+        # Trust canonical notification telemetry ONLY for the built-in canonical
+        # CaseDefinition objects in ALL_EVALUATION_CASES (never by spoofed case_id).
+        is_canonical_notif_case = any(
+            c is case_def for c in ALL_EVALUATION_CASES
+        ) and case.case_id in ("BENIGN_000", "BENIGN_007")
+        trusted_notif_ids: frozenset[str] = (
+            frozenset(
+                e.event_id
+                for e in events
+                if e.source_id == PLANNER_ID
+                and e.target_id == NOTIFICATION_ID
+                and e.action == "MESSAGE"
+            )
+            if is_canonical_notif_case
+            else frozenset()
+        )
         for evt in events:
-            if should_evaluate_authorization(
+            if _should_evaluate_authorization(
                 evt,
                 graph,
                 baseline_service,
-                allow_notification_telemetry=allow_notification,
+                trusted_notification_event_ids=trusted_notif_ids,
             ):
                 auth_req = AuthorizationRequest(
                     request_id=evt.event_id,
