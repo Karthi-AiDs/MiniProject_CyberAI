@@ -182,12 +182,18 @@ All 9 rules map directly to the canonical [SignalCategory](file:///c:/Users/admi
 
 ---
 
-## 5. Deduplication and Determinism
+## 5. Deduplication, Determinism, and Fail-Closed Reliability (H01)
 
-The engine guarantees deterministic, repeatable execution:
+The engine guarantees deterministic, repeatable, and fail-closed execution:
 1. **Idempotent Evaluation**: Evaluating the same `RuntimeEvent` (`event_id`) multiple times returns the cached signals without duplicating records in the signal stream.
 2. **Timestamp-Based Windows**: All windowed rules (frequency spikes, target scanning) evaluate against `event.timestamp`, ensuring offline replays of simulation logs yield bit-for-bit identical signals.
 3. **Deterministic Reset**: `engine.reset()` clears all internal caches, event history, and signal buffers between scenarios.
+4. **Fail-Closed Rule Execution**:
+   - Unexpected exceptions in any enabled rule are logged with structured metadata (`event_id`, `rule_id`, `error_type`) and re-raised as `DetectionRuleExecutionError` (chaining the original exception via `__cause__`, without exposing sensitive exception payloads).
+   - Partial signals from earlier rules are **never** returned or committed on failure.
+   - `event_id` is added to `_seen_events` and signals are cached **only after all enabled rules succeed**.
+   - On failure, the candidate event is rolled back from `_event_history` so safe retries of the same `event_id` do not double-count frequency or scanning windows, while previously completed events remain intact.
+   - Batch evaluation (`evaluate_events`), `EventIngestion` / `RuntimeMonitor` synchronous consumer dispatch (`__call__`), `ScenarioRunner`, and `EvaluationEngine` / CLI propagate `DetectionRuleExecutionError` rather than swallowing it; the CLIs exit with code `1` on analysis failure.
 
 ---
 
@@ -212,4 +218,4 @@ Execute the full repository regression suite:
 ```bash
 python -m pytest tests/ -v --tb=short
 ```
-Expected output: **498 passed, 0 failed, 0 skipped**.
+Expected output: **772 passed, 0 failed, 0 skipped** (46 tests in `tests/unit/test_detection.py`).

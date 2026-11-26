@@ -15,8 +15,13 @@ Validates:
 
 import json
 import pytest
+from unittest.mock import patch
 
 from app.common.enums import AuthDecision, RiskLevel
+from app.detection.errors import DetectionRuleExecutionError
+from app.detection.engine import DetectionEngine
+from app.evaluation.evaluator import EvaluationEngine
+from app.evaluation.cases import get_case_definition
 from app.simulation.runner import ScenarioRunner, ScenarioRunResult
 
 
@@ -117,3 +122,35 @@ class TestEndToEndSecurityPipeline:
         reloaded = json.loads(json_str)
         assert reloaded["scenario_name"] == "SCENARIO_1"
         assert len(reloaded["evidence"]["signals"]) == len(res.signals)
+
+    def test_pipeline_fails_closed_when_detection_rule_fails(self):
+        """ScenarioRunner fails closed with DetectionRuleExecutionError when a rule fails."""
+        runner = ScenarioRunner()
+
+        with patch.object(DetectionEngine, "evaluate_events", side_effect=DetectionRuleExecutionError(
+            rule_id="DET-CRASH",
+            event_id="evt-sim-crash",
+            message="Simulated crash during scenario execution",
+        )):
+            with pytest.raises(DetectionRuleExecutionError) as exc_info:
+                runner.run("SCENARIO_1")
+
+        assert exc_info.value.rule_id == "DET-CRASH"
+        assert exc_info.value.event_id == "evt-sim-crash"
+
+    def test_evaluation_engine_fails_closed_when_detection_rule_fails(self):
+        """EvaluationEngine fails closed with DetectionRuleExecutionError; never misreports benign/FN."""
+        engine = EvaluationEngine()
+        case_def = get_case_definition("ATTACK_001")
+
+        with patch.object(DetectionEngine, "evaluate_events", side_effect=DetectionRuleExecutionError(
+            rule_id="DET-CRASH",
+            event_id="evt-eval-crash",
+            message="Simulated crash during case evaluation",
+        )):
+            with pytest.raises(DetectionRuleExecutionError) as exc_info:
+                engine.evaluate_case(case_def)
+
+        assert exc_info.value.rule_id == "DET-CRASH"
+        assert exc_info.value.event_id == "evt-eval-crash"
+

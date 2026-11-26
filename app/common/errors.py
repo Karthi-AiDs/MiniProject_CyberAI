@@ -159,3 +159,23 @@ class GraphError(CyberSentinelError):
             code="GRAPH_ERROR",
             status_code=500,
         )
+
+
+# ── Detection Errors ─────────────────────────────
+
+class DetectionRuleExecutionError(CyberSentinelError):
+    """Raised when a threat detection rule fails unexpectedly during event evaluation."""
+
+    def __init__(self, rule_id: str, event_id: str, message: str | None = None):
+        safe_msg = (
+            message
+            or f"Detection rule '{rule_id}' failed while evaluating event '{event_id}'"
+        )
+        super().__init__(
+            message=safe_msg,
+            code="DETECTION_RULE_EXECUTION_ERROR",
+            status_code=500,
+        )
+        self.rule_id = rule_id
+        self.event_id = event_id
+

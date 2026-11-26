@@ -36,6 +36,7 @@ from app.baseline.service import BaselineService
 from app.blast_radius.engine import BlastRadiusEngine
 from app.blast_radius.models import BlastRadius, BlastRadiusResult
 from app.common.enums import AuthDecision, NodeType, RelationshipType
+from app.common.errors import CyberSentinelError
 from app.containment.engine import ContainmentEngine
 from app.containment.models import ContainmentPlan
 from app.detection.engine import DetectionEngine
@@ -564,7 +565,12 @@ def main(argv: list[str] | None = None) -> int:
     is_json = bool(args.json or args.json_detail)
 
     if args.all:
-        results = runner.run_all()
+        try:
+            results = runner.run_all()
+        except CyberSentinelError as ex:
+            print(f"Error during scenario execution: {ex}", file=sys.stderr)
+            return 1
+
         if is_json:
             out = {k: v.to_dict(include_evidence=include_evidence) for k, v in results.items()}
             print(json.dumps(out, indent=2))
@@ -594,7 +600,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.scenario:
         try:
             res = runner.run(args.scenario)
-        except ValueError as ex:
+        except (ValueError, CyberSentinelError) as ex:
             print(f"Error: {ex}", file=sys.stderr)
             return 1
 

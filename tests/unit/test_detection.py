@@ -31,6 +31,7 @@ from app.authorization.service import AuthorizationService
 from app.authorization.config import AuthorizationConfig
 from app.detection.config import DetectionConfig
 from app.detection.rules import (
+    BaseDetectionRule,
     DetectionContext,
     UnauthorizedAccessRule,
     PermissionViolationRule,
@@ -43,6 +44,7 @@ from app.detection.rules import (
     SuspiciousRelationshipRule,
 )
 from app.detection.engine import DetectionEngine, build_default_rules
+from app.detection.errors import DetectionRuleExecutionError
 from app.simulation.scenarios import SCENARIOS
 
 
@@ -982,3 +984,319 @@ class TestMonitoringConsumerIntegration:
         assert event.event_id in detection_engine._seen_events
         signals = detection_engine.get_signals_for_event(event.event_id)
         assert len(signals) > 0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 10. Detection Engine Reliability & Failure Injection (H01)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class SyntheticFailingRule(BaseDetectionRule):
+    """Synthetic detection rule designed for testing fail-closed behavior."""
+
+    def __init__(self, rule_id: str = "FAIL-001", should_fail: bool = True):
+        super().__init__(
+            rule_id=rule_id,
+            category=SignalCategory.UNAUTHORIZED_ACCESS,
+            description="Synthetic rule for failure injection testing",
+            default_severity=RiskLevel.HIGH,
+            default_score=80.0,
+        )
+        self.should_fail = should_fail
+        self.invocation_count = 0
+
+    def evaluate(self, event: RuntimeEvent, context: DetectionContext) -> list[SecuritySignal]:
+        self.invocation_count += 1
+        if self.should_fail:
+            raise RuntimeError(f"Simulated internal engine failure for secret_token=SUPER_SECRET_KEY")
+        return [
+            self._create_signal(
+                event=event,
+                description=f"Synthetic recovered signal from {self.rule_id}",
+                evidence={"source_id": event.source_id, "recovered": True},
+            )
+        ]
+
+
+class TestDetectionEngineReliability:
+    """H01 Backend Hardening tests: Detection engine reliability and fail-closed integrity."""
+
+    def test_failing_rule_raises_observable_detection_rule_execution_error(
+        self, default_graph, default_baseline
+    ):
+        """Rule exception raises typed DetectionRuleExecutionError with non-sensitive metadata."""
+        engine = DetectionEngine(graph=default_graph, baseline_service=default_baseline)
+        failing_rule = SyntheticFailingRule(rule_id="FAIL-001", should_fail=True)
+        engine.register_rule(failing_rule)
+        engine.enable_rule("FAIL-001")
+
+        event = RuntimeEvent(
+            event_id="evt-fail-test-1",
+            source_id="agent-research",
+            target_id="tool-admin",
+            source_type=NodeType.AGENT,
+            target_type=NodeType.TOOL,
+            action="INVOKE",
+            timestamp=datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+            status=EventStatus.ALLOWED,
+        )
+
+        with pytest.raises(DetectionRuleExecutionError) as exc_info:
+            engine.evaluate_event(event)
+
+        err = exc_info.value
+        assert err.rule_id == "FAIL-001"
+        assert err.event_id == "evt-fail-test-1"
+        assert "FAIL-001" in err.message
+        assert "evt-fail-test-1" in err.message
+        # Verify raw sensitive details from original exception are NOT leaked in err.message
+        assert "SUPER_SECRET_KEY" not in err.message
+        # Verify original exception is chained via __cause__
+        assert isinstance(err.__cause__, RuntimeError)
+        assert err.code == "DETECTION_RULE_EXECUTION_ERROR"
+        assert err.status_code == 500
+
+    def test_no_partial_signals_cached_and_seen_events_not_updated_on_failure(
+        self, default_graph, default_baseline
+    ):
+        """When a rule fails, no partial signals are recorded and event_id is not marked seen."""
+        # Use a rule_id that sorts after default rules (e.g. Z-FAIL-001) so earlier rules run first
+        engine = DetectionEngine(graph=default_graph, baseline_service=default_baseline)
+        failing_rule = SyntheticFailingRule(rule_id="Z-FAIL-001", should_fail=True)
+        engine.register_rule(failing_rule)
+        engine.enable_rule("Z-FAIL-001")
+
+        # This event triggers DET-001 / DET-003 / DET-005 prior to reaching Z-FAIL-001
+        event = RuntimeEvent(
+            event_id="evt-partial-test-1",
+            source_id="agent-research",
+            target_id="tool-admin",
+            source_type=NodeType.AGENT,
+            target_type=NodeType.TOOL,
+            action="INVOKE",
+            timestamp=datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+            status=EventStatus.ALLOWED,
+        )
+
+        with pytest.raises(DetectionRuleExecutionError):
+            engine.evaluate_event(event)
+
+        # Invariants on failure:
+        # 1. Event ID must NOT be in seen events
+        assert event.event_id not in engine._seen_events
+        # 2. No partial signals cached for this event
+        assert event.event_id not in engine._signals_by_event
+        assert engine.get_signals_for_event(event.event_id) == []
+        # 3. Global signals list must NOT retain partial signals from the failed execution
+        assert len(engine.signals) == 0
+        assert engine.total_signals == 0
+
+    def test_event_history_rolled_back_and_safe_retry_succeeds(
+        self, default_graph, default_baseline
+    ):
+        """Failed candidate event is rolled back from event_history and retry works cleanly."""
+        engine = DetectionEngine(graph=default_graph, baseline_service=default_baseline)
+        failing_rule = SyntheticFailingRule(rule_id="FAIL-RETRY", should_fail=True)
+        engine.register_rule(failing_rule)
+        engine.enable_rule("FAIL-RETRY")
+
+        event = RuntimeEvent(
+            event_id="evt-retry-test-1",
+            source_id="agent-research",
+            target_id="tool-search",
+            source_type=NodeType.AGENT,
+            target_type=NodeType.TOOL,
+            action="QUERY",
+            timestamp=datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+            status=EventStatus.ALLOWED,
+        )
+
+        assert len(engine._event_history) == 0
+
+        # Attempt 1: Fails
+        with pytest.raises(DetectionRuleExecutionError):
+            engine.evaluate_event(event)
+
+        # Verify event history was rolled back
+        assert len(engine._event_history) == 0
+        assert event.event_id not in engine._seen_events
+
+        # Fix the issue: make the rule succeed
+        failing_rule.should_fail = False
+
+        # Attempt 2 (Retry of the same event ID): Must succeed cleanly
+        signals = engine.evaluate_event(event)
+        assert event.event_id in engine._seen_events
+        assert len(engine._event_history) == 1
+        assert engine._event_history[0].event_id == "evt-retry-test-1"
+        assert any(s.rule_id == "FAIL-RETRY" for s in signals)
+
+        # Attempt 3 (Idempotent re-query): Must return cached signals directly without incrementing rule
+        count_before = failing_rule.invocation_count
+        cached_signals = engine.evaluate_event(event)
+        assert cached_signals == signals
+        assert failing_rule.invocation_count == count_before
+        assert len(engine._event_history) == 1
+
+    def test_earlier_successful_events_retained_when_subsequent_event_fails(
+        self, default_graph, default_baseline
+    ):
+        """Successful earlier events and their signals remain intact when a subsequent event fails."""
+        engine = DetectionEngine(graph=default_graph, baseline_service=default_baseline)
+        failing_rule = SyntheticFailingRule(rule_id="FAIL-SUBSEQ", should_fail=False)
+        engine.register_rule(failing_rule)
+        engine.enable_rule("FAIL-SUBSEQ")
+
+        evt1 = RuntimeEvent(
+            event_id="evt-first-ok",
+            source_id="agent-research",
+            target_id="tool-search",
+            source_type=NodeType.AGENT,
+            target_type=NodeType.TOOL,
+            action="QUERY",
+            timestamp=datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+            status=EventStatus.ALLOWED,
+        )
+        evt2 = RuntimeEvent(
+            event_id="evt-second-fail",
+            source_id="agent-research",
+            target_id="tool-admin",
+            source_type=NodeType.AGENT,
+            target_type=NodeType.TOOL,
+            action="INVOKE",
+            timestamp=datetime(2026, 1, 1, 12, 0, 10, tzinfo=timezone.utc),
+            status=EventStatus.ALLOWED,
+        )
+
+        # First event succeeds
+        sigs1 = engine.evaluate_event(evt1)
+        assert evt1.event_id in engine._seen_events
+        assert len(engine._event_history) == 1
+        sigs_count_after_first = len(engine.signals)
+        assert sigs_count_after_first > 0
+
+        # Enable failure for second event
+        failing_rule.should_fail = True
+
+        # Second event fails
+        with pytest.raises(DetectionRuleExecutionError) as exc_info:
+            engine.evaluate_event(evt2)
+
+        assert exc_info.value.event_id == "evt-second-fail"
+        assert exc_info.value.rule_id == "FAIL-SUBSEQ"
+
+        # State check: Event 1 is fully preserved; Event 2 is completely absent
+        assert evt1.event_id in engine._seen_events
+        assert evt2.event_id not in engine._seen_events
+        assert len(engine._event_history) == 1
+        assert engine._event_history[0].event_id == "evt-first-ok"
+        assert len(engine.signals) == sigs_count_after_first
+        assert engine.get_signals_for_event(evt1.event_id) == sigs1
+        assert engine.get_signals_for_event(evt2.event_id) == []
+
+    def test_batch_evaluation_stops_and_fails_closed_on_error(
+        self, default_graph, default_baseline
+    ):
+        """Batch evaluate_events halts on failing event and prevents false complete-batch results."""
+        engine = DetectionEngine(graph=default_graph, baseline_service=default_baseline)
+
+        class SelectiveFailRule(BaseDetectionRule):
+            def __init__(self):
+                super().__init__(
+                    rule_id="FAIL-SELECTIVE",
+                    category=SignalCategory.UNAUTHORIZED_ACCESS,
+                    description="Fails only on specific event ID",
+                    default_severity=RiskLevel.HIGH,
+                    default_score=80.0,
+                )
+
+            def evaluate(self, event: RuntimeEvent, context: DetectionContext) -> list[SecuritySignal]:
+                if event.event_id == "evt-batch-2":
+                    raise RuntimeError("Crash on evt-batch-2")
+                return []
+
+        engine.register_rule(SelectiveFailRule())
+        engine.enable_rule("FAIL-SELECTIVE")
+
+        evt1 = RuntimeEvent(
+            event_id="evt-batch-1",
+            source_id="agent-research",
+            target_id="tool-search",
+            source_type=NodeType.AGENT,
+            target_type=NodeType.TOOL,
+            action="QUERY",
+            timestamp=datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+            status=EventStatus.ALLOWED,
+        )
+        evt2 = RuntimeEvent(
+            event_id="evt-batch-2",
+            source_id="agent-research",
+            target_id="tool-search",
+            source_type=NodeType.AGENT,
+            target_type=NodeType.TOOL,
+            action="QUERY",
+            timestamp=datetime(2026, 1, 1, 12, 0, 5, tzinfo=timezone.utc),
+            status=EventStatus.ALLOWED,
+        )
+        evt3 = RuntimeEvent(
+            event_id="evt-batch-3",
+            source_id="agent-research",
+            target_id="tool-search",
+            source_type=NodeType.AGENT,
+            target_type=NodeType.TOOL,
+            action="QUERY",
+            timestamp=datetime(2026, 1, 1, 12, 0, 10, tzinfo=timezone.utc),
+            status=EventStatus.ALLOWED,
+        )
+
+        with pytest.raises(DetectionRuleExecutionError) as exc_info:
+            engine.evaluate_events([evt1, evt2, evt3])
+
+        assert exc_info.value.event_id == "evt-batch-2"
+        # Event 1 was processed and stored
+        assert "evt-batch-1" in engine._seen_events
+        # Event 2 failed and was rolled back
+        assert "evt-batch-2" not in engine._seen_events
+        # Event 3 was never evaluated
+        assert "evt-batch-3" not in engine._seen_events
+        assert len(engine._event_history) == 1
+        assert engine._event_history[0].event_id == "evt-batch-1"
+
+    def test_monitoring_consumer_path_propagates_detection_error(
+        self, default_env, default_graph, default_baseline
+    ):
+        """Detection engine subscribed as a monitoring consumer propagates rule failures to caller."""
+        from app.monitoring.monitor import RuntimeMonitor
+
+        engine = DetectionEngine(graph=default_graph, baseline_service=default_baseline)
+        engine.register_rule(SyntheticFailingRule(rule_id="FAIL-MONITOR", should_fail=True))
+        engine.enable_rule("FAIL-MONITOR")
+
+        monitor = RuntimeMonitor(default_env)
+        monitor.register_consumer(engine)
+
+        event = default_env.emit_event(
+            "agent-research", "tool-search", "QUERY",
+        )
+
+        # Ingestion notifies consumers synchronously; rule failure must be propagated
+        with pytest.raises(DetectionRuleExecutionError) as exc_info:
+            monitor.observe(event)
+
+        assert exc_info.value.rule_id == "FAIL-MONITOR"
+        assert exc_info.value.event_id == event.event_id
+        # Confirm that the event was NOT marked as successfully analyzed by detection
+        assert event.event_id not in engine._seen_events
+
+    def test_error_metadata_is_bounded_and_non_sensitive(self):
+        """DetectionRuleExecutionError produces bounded, non-sensitive messages."""
+        err = DetectionRuleExecutionError(
+            rule_id="DET-001",
+            event_id="evt-secure-999",
+            message=None,
+        )
+        assert err.rule_id == "DET-001"
+        assert err.event_id == "evt-secure-999"
+        assert str(err) == "Detection rule 'DET-001' failed while evaluating event 'evt-secure-999'"
+        assert err.code == "DETECTION_RULE_EXECUTION_ERROR"
+        assert err.status_code == 500
+

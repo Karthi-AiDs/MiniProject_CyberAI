@@ -1,6 +1,6 @@
 # NEXT TASK — Backend Hardening H01: Make Detection-Rule Failures Visible and Fail Closed
 
-**Status:** READY FOR IMPLEMENTATION — the first of a series of **separate**, individually verified hardening tasks.  
+**Status:** COMPLETED (H01 verified locally and pushed for review).  
 **Repository:** `Karthi-AiDs/MiniProject_CyberAI` (`main`)  
 **Baseline code reviewed:** `e46d1afacf6d46a43010b4902b91e20e47f37fea` (Phase 16 review fixes).  
 **Reported baseline:** 761 passing tests and clean mypy over 96 files (reported in repo, not independently rerun by ChatGPT).  
@@ -91,3 +91,11 @@ Use `pytest` synthetic rules/mocks, no external systems or real attacks.
 - **H08:** SQLite concurrency, schema-level containment guards, dependency and Strix security validation, clean CI acceptance and backend tag.
 
 **Antigravity handoff:** Pull main and implement **H01 only**, with regression evidence and a commit. We will audit the result before assigning H02. No frontend work yet.
+
+### H01 Verification Record
+- **Focused detection tests (`tests/unit/test_detection.py`)**: 46 passed, 0 failed
+- **Full pytest suite (`tests/`)**: 772 passed, 0 failed, 0 skipped
+- **Type check (`mypy app/ tests/evaluation/`)**: Success: no issues found in 97 source files
+- **Scenario runner (`python -m app.simulation.runner --all --json-detail`)**: Exit 0 (all 6 attack scenarios + NORMAL_OPERATION)
+- **Evaluation CLI (`python -m app.evaluation.cli --all --json`)**: Exit 0 (27 cases: 13 TP, 14 TN, 0 FP, 0 FN for both Combined and Rules-Only classifiers)
+- **Monitor consumer & retry semantics**: `DetectionEngine` rolls back `_event_history` on rule failure and only marks `_seen_events` / commits signals after all enabled rules succeed, so retries of the same `event_id` succeed without double-counting. `EventIngestion` / `RuntimeMonitor` dispatches consumers synchronously and propagates `DetectionRuleExecutionError` to the caller.

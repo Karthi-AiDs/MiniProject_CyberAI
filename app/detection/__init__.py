@@ -19,6 +19,7 @@ from app.detection.rules import (
     SuspiciousRelationshipRule,
 )
 from app.detection.engine import DetectionEngine, build_default_rules
+from app.detection.errors import DetectionRuleExecutionError
 
 __all__ = [
     "DetectionConfig",
@@ -35,4 +36,5 @@ __all__ = [
     "SuspiciousRelationshipRule",
     "DetectionEngine",
     "build_default_rules",
+    "DetectionRuleExecutionError",
 ]

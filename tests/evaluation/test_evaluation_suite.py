@@ -286,3 +286,44 @@ class TestEvaluationCLI:
         assert ret == 1
         err = capsys.readouterr().err
         assert "Unknown evaluation case" in err
+
+    def test_cli_detection_rule_error_exits_nonzero_on_all(self, capsys):
+        """CLI --all exits with code 1 and writes non-sensitive message to stderr when a rule fails."""
+        from unittest.mock import patch
+        from app.detection.errors import DetectionRuleExecutionError
+
+        with patch.object(
+            EvaluationEngine,
+            "run_all",
+            side_effect=DetectionRuleExecutionError(
+                rule_id="DET-CRASH",
+                event_id="evt-cli-crash",
+                message="Detection rule 'DET-CRASH' failed while evaluating event 'evt-cli-crash'",
+            ),
+        ):
+            ret = evaluation_cli_main(["--all"])
+            assert ret == 1
+            err = capsys.readouterr().err
+            assert "DET-CRASH" in err
+            assert "evt-cli-crash" in err
+
+    def test_cli_detection_rule_error_exits_nonzero_on_single_case(self, capsys):
+        """CLI --case exits with code 1 and writes non-sensitive message to stderr when a rule fails."""
+        from unittest.mock import patch
+        from app.detection.errors import DetectionRuleExecutionError
+
+        with patch.object(
+            EvaluationEngine,
+            "evaluate_by_id",
+            side_effect=DetectionRuleExecutionError(
+                rule_id="DET-CRASH",
+                event_id="evt-single-crash",
+                message="Detection rule 'DET-CRASH' failed while evaluating event 'evt-single-crash'",
+            ),
+        ):
+            ret = evaluation_cli_main(["--case", "ATTACK_001"])
+            assert ret == 1
+            err = capsys.readouterr().err
+            assert "DET-CRASH" in err
+            assert "evt-single-crash" in err
+

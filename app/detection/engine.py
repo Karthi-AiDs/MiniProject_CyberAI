@@ -15,7 +15,9 @@ from bisect import bisect_right
 
 from app.common.enums import SignalCategory
 from app.common.errors import EntityNotFoundError, ValidationError
+from app.common.logging import get_logger
 from app.detection.config import DetectionConfig
+from app.detection.errors import DetectionRuleExecutionError
 from app.detection.rules import (
     BaseDetectionRule,
     DetectionContext,
@@ -34,6 +36,8 @@ from app.baseline.service import BaselineService
 from app.models.authorization import AuthorizationResult
 from app.models.event import RuntimeEvent
 from app.models.signal import SecuritySignal
+
+logger = get_logger("detection.engine")
 
 
 def build_default_rules() -> list[BaseDetectionRule]:
@@ -157,13 +161,11 @@ class DetectionEngine:
         Returns:
             List of generated SecuritySignal objects (may be empty).
         """
-        # Idempotence / deduplication check
+        # 1. Idempotence / deduplication check
         if event.event_id in self._seen_events:
             return list(self._signals_by_event.get(event.event_id, []))
 
-        self._seen_events.add(event.event_id)
-
-        # Maintain sorted event history by timestamp for deterministic window evaluations
+        # 2. Tentatively add event to history for windowed evaluation rules (DET-006, DET-007)
         self._add_to_history(event)
 
         context = DetectionContext(
@@ -176,7 +178,7 @@ class DetectionEngine:
 
         event_signals: list[SecuritySignal] = []
 
-        # Evaluate every enabled rule independently
+        # 3. Evaluate every enabled rule independently
         for rule_id in sorted(self._rules.keys()):
             if not self.is_rule_enabled(rule_id):
                 continue
@@ -185,10 +187,24 @@ class DetectionEngine:
                 rule_signals = rule.evaluate(event, context)
                 event_signals.extend(rule_signals)
             except Exception as ex:
-                # Log or handle unexpected rule exceptions without crashing entire engine
-                continue
+                # Rollback candidate event from _event_history so retries or subsequent
+                # events cannot observe or double-count this failed evaluation
+                self._remove_from_history(event)
+                logger.error(
+                    "Detection rule failure during event evaluation",
+                    extra={
+                        "event_id": event.event_id,
+                        "rule_id": rule_id,
+                        "error_type": type(ex).__name__,
+                    },
+                )
+                raise DetectionRuleExecutionError(
+                    rule_id=rule_id,
+                    event_id=event.event_id,
+                ) from ex
 
-        # Cache results
+        # 4. Mark seen and commit cached signals ONLY after ALL enabled rules succeed
+        self._seen_events.add(event.event_id)
         self._signals_by_event[event.event_id] = event_signals
         self._all_signals.extend(event_signals)
 
@@ -270,3 +286,11 @@ class DetectionEngine:
             timestamps = [e.timestamp for e in self._event_history]
             idx = bisect_right(timestamps, event.timestamp)
             self._event_history.insert(idx, event)
+
+    def _remove_from_history(self, event: RuntimeEvent) -> None:
+        """Remove candidate event from history if it was tentatively added."""
+        for i in range(len(self._event_history) - 1, -1, -1):
+            if self._event_history[i].event_id == event.event_id:
+                del self._event_history[i]
+                break
+

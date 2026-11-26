@@ -17,6 +17,7 @@ import argparse
 import json
 import sys
 
+from app.common.errors import CyberSentinelError
 from app.evaluation.evaluator import EvaluationEngine
 
 
@@ -56,7 +57,12 @@ def main(argv: list[str] | None = None) -> int:
     engine = EvaluationEngine()
 
     if args.all:
-        suite_res = engine.run_all()
+        try:
+            suite_res = engine.run_all()
+        except CyberSentinelError as ex:
+            print(f"Error during evaluation: {ex.message}", file=sys.stderr)
+            return 1
+
         if args.json:
             print(suite_res.to_json())
         else:
@@ -66,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.case:
         try:
             case_res = engine.evaluate_by_id(args.case)
-        except KeyError as ex:
+        except (KeyError, CyberSentinelError) as ex:
             print(f"Error: {ex}", file=sys.stderr)
             return 1
 
