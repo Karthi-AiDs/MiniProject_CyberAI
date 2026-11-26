@@ -32,6 +32,7 @@ class AuthenticatedPrincipal(BaseModel):
     """Verified API caller principal stored on request state (contains no raw secrets)."""
 
     role: ApiRole
+    principal_id: str
     actor_origin: str
 
     model_config = {"frozen": True}
@@ -258,9 +259,11 @@ class ApiSecurityMiddleware(BaseHTTPMiddleware):
                 },
             )
 
+        principal_id = self.config.principal_id_for_key(api_key)
         request.state.principal = AuthenticatedPrincipal(
             role=role,
-            actor_origin=f"api-key:{role.value}",
+            principal_id=principal_id,
+            actor_origin=f"api-key:{role.value}:{principal_id}",
         )
         return await call_next(request)
 

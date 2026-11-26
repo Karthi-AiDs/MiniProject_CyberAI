@@ -142,6 +142,64 @@ class TestAuthAndRbac:
             )
             assert tc.get("/api/v1/events", headers={"X-API-Key": new_op_key}).status_code == 200
 
+    def test_two_operator_keys_produce_distinct_nonsecret_audit_actors_and_rotation(
+        self, tmp_path
+    ):
+        from app.persistence.config import PersistenceConfig
+
+        op_key_1 = "operator-key-alpha-0001"
+        op_key_2 = "operator-key-beta-0002"
+        db = DatabaseManager(PersistenceConfig(db_path=str(tmp_path / "op_audit.db"), journal_mode="DELETE"))
+        cfg = ApiSecurityConfig(
+            operator_keys=(op_key_1, op_key_2),
+            key_labels={op_key_1: "ops-primary"},
+        )
+        app = create_app(db_manager=db, security_config=cfg)
+        with TestClient(app) as tc:
+            IncidentRepository(db).save(
+                Incident(
+                    incident_id="inc-op-distinct",
+                    severity=RiskLevel.HIGH,
+                    status=IncidentStatus.OPEN,
+                    source_id="agent-research",
+                )
+            )
+            assert (
+                tc.patch(
+                    "/api/v1/incidents/inc-op-distinct/status",
+                    json={"status": "INVESTIGATING"},
+                    headers={"X-API-Key": op_key_1},
+                ).status_code
+                == 200
+            )
+            assert (
+                tc.patch(
+                    "/api/v1/incidents/inc-op-distinct/status",
+                    json={"status": "RESOLVED"},
+                    headers={"X-API-Key": op_key_2},
+                ).status_code
+                == 200
+            )
+            audit_records = tc.get(
+                "/api/v1/audit?entity_id=inc-op-distinct",
+                headers={"X-API-Key": op_key_1},
+            ).json()
+            assert len(audit_records) == 2
+            actors = [r["actor_id"] for r in audit_records]
+            assert actors[0] == "api-key:operator:ops-primary"
+            assert actors[1].startswith("api-key:operator:")
+            assert actors[0] != actors[1]
+            for raw_secret in (op_key_1, op_key_2):
+                assert raw_secret not in str(audit_records)
+
+        # Rotate: reopen same SQLite file, revoke op_key_1, retain op_key_2
+        db_rotated = DatabaseManager(PersistenceConfig(db_path=str(tmp_path / "op_audit.db"), journal_mode="DELETE"))
+        cfg_rotated = ApiSecurityConfig(operator_keys=(op_key_2,))
+        app_rotated = create_app(db_manager=db_rotated, security_config=cfg_rotated)
+        with TestClient(app_rotated) as tc2:
+            assert tc2.get("/api/v1/audit", headers={"X-API-Key": op_key_1}).status_code == 401
+            assert tc2.get("/api/v1/audit", headers={"X-API-Key": op_key_2}).status_code == 200
+
     def test_docs_disabled_by_default_and_no_secrets_when_enabled(self, tmp_path):
         from app.persistence.config import PersistenceConfig
 
@@ -256,6 +314,31 @@ class TestPayloadAndBatchLimits:
             # max + 1 must be rejected with 0 writes
             assert tc.post("/api/v1/events/batch", json=[item] * 4).status_code == 422
             assert event_repo.count() == count_before
+
+    def test_configurable_max_batch_items_above_100_enforced_accurately(
+        self, tmp_path
+    ):
+        from app.persistence.config import PersistenceConfig
+
+        db = DatabaseManager(PersistenceConfig(db_path=str(tmp_path / "batch120.db"), journal_mode="DELETE"))
+        cfg = ApiSecurityConfig(
+            operator_keys=(TEST_OPERATOR_KEY,),
+            max_batch_items=120,
+            batch_event_max_bytes=524_288,
+        )
+        app = create_app(db_manager=db, security_config=cfg)
+        item = {
+            "source_id": "agent-research",
+            "target_id": "tool-search",
+            "source_type": "AGENT",
+            "target_type": "TOOL",
+            "action": "READ",
+        }
+        with TestClient(app, headers={"X-API-Key": TEST_OPERATOR_KEY}) as tc:
+            assert tc.post("/api/v1/events/batch", json=[item] * 120).status_code == 201
+            assert EventRepository(db).count() == 120
+            assert tc.post("/api/v1/events/batch", json=[item] * 121).status_code == 422
+            assert EventRepository(db).count() == 120
 
 
 class TestRateLimiting:

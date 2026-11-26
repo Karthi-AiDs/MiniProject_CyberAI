@@ -50,7 +50,7 @@ def create_event(
 @router.post("/batch", response_model=list[RuntimeEvent], status_code=status.HTTP_201_CREATED)
 def create_events_batch(
     request: Request,
-    events_in: list[RuntimeEventCreate] = Body(..., min_length=1, max_length=100),
+    events_in: list[RuntimeEventCreate] = Body(..., min_length=1),
     _principal: AuthenticatedPrincipal = Depends(require_operator),
     repo: EventRepository = Depends(get_event_repo),
 ) -> list[RuntimeEvent]:

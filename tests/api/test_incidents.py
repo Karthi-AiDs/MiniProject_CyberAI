@@ -173,6 +173,9 @@ def test_patch_incident_status_appends_queryable_audit_record(
     assert records[0]["action"] == "INCIDENT_UPDATED"
     assert records[0]["entity_type"] == "incident"
     assert records[0]["entity_id"] == "inc-api-audit-1"
-    assert records[0]["actor_id"] == "api-key:operator"
+    from tests.api.conftest import TEST_OPERATOR_KEY
+
+    assert records[0]["actor_id"].startswith("api-key:operator:")
+    assert TEST_OPERATOR_KEY not in records[0]["actor_id"]
     assert records[0]["before"]["status"] == "OPEN"
     assert records[0]["after"]["status"] == "RESOLVED"

@@ -9,7 +9,9 @@ Never hardcodes production or repository-default API keys.
 from __future__ import annotations
 
 from enum import Enum
+import hashlib
 import os
+import re
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -23,6 +25,7 @@ _DISALLOWED_PLACEHOLDERS = frozenset({
     "admin",
 })
 _MIN_KEY_LENGTH = 16
+_SAFE_LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 class ApiRole(str, Enum):
@@ -54,6 +57,7 @@ class ApiSecurityConfig(BaseModel):
 
     reader_keys: tuple[str, ...] = ()
     operator_keys: tuple[str, ...] = ()
+    key_labels: dict[str, str] = Field(default_factory=dict)
 
     single_event_max_bytes: int = Field(default=65_536, ge=1024, le=1_048_576)
     batch_event_max_bytes: int = Field(default=262_144, ge=1024, le=4_194_304)
@@ -81,7 +85,21 @@ class ApiSecurityConfig(BaseModel):
             raise ValueError(
                 "Duplicate API key configured across reader and operator roles."
             )
+        all_keys = set(self.reader_keys) | set(self.operator_keys)
+        for key, label in self.key_labels.items():
+            if not _SAFE_LABEL_RE.match(label):
+                raise ValueError(
+                    "Configured key label must match ^[A-Za-z0-9._-]{1,64}$."
+                )
+            if label in all_keys:
+                raise ValueError("Configured key label must not equal any API key secret.")
         return self
+
+    def principal_id_for_key(self, api_key: str) -> str:
+        """Return a stable, non-secret identifier for a configured API key."""
+        if api_key in self.key_labels:
+            return self.key_labels[api_key]
+        return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:8]
 
     @property
     def has_configured_keys(self) -> bool:

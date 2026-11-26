@@ -24,7 +24,7 @@ python -m uvicorn app.main:app --reload --port 8000
 - **Fail-Closed Auth**: All `/api/v1/*` routes require `X-API-Key` verified with constant-time `hmac.compare_digest`. If no keys are configured, `/api/v1/*` returns **HTTP 503** (`SecurityNotConfigured`). `/health` remains public and readiness-only.
 - **Role Matrix**:
   - `reader` (`CYBERSENTINEL_READER_API_KEYS`): `GET /api/v1/*` only. Write attempts return **HTTP 403**.
-  - `operator` (`CYBERSENTINEL_OPERATOR_API_KEYS`): `GET /api/v1/*`, `POST /api/v1/events`, `POST /api/v1/events/batch`, and `PATCH /api/v1/incidents/{incident_id}/status` (audits `actor_id="api-key:operator"`).
+  - `operator` (`CYBERSENTINEL_OPERATOR_API_KEYS`): `GET /api/v1/*`, `POST /api/v1/events`, `POST /api/v1/events/batch`, and `PATCH /api/v1/incidents/{incident_id}/status` (audits `actor_id="api-key:operator:<principal_id>"`, where `<principal_id>` is a non-secret server-configured label or truncated SHA-256 fingerprint).
 - **Key Rotation / Revocation**: Update `CYBERSENTINEL_READER_API_KEYS` / `CYBERSENTINEL_OPERATOR_API_KEYS` (comma-separated) and restart; removing a key revokes it immediately.
 - **Request Size & Batch Bounds**: Streaming ASGI middleware enforces actual received bytes (**64 KiB** single event, **256 KiB** batch, **HTTP 413** on excess). Batch requests are bounded to **1..100** items (**HTTP 422**).
 - **Rate Limiting**: Process-local, thread-safe sliding-window limiter (defaults: **60 req/min** read, **30 req/min** write, **15 req/min** invalid auth per client IP without trusting `X-Forwarded-For`), returning **HTTP 429** with `Retry-After`. *Multi-worker / reverse-proxy deployments require a shared store and trusted proxy configuration.*
