@@ -2,35 +2,31 @@
 CyberSentinel — Error Handling API Tests
 """
 
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 
-from app.common.enums import NodeType
-from app.models.event import RuntimeEvent
+from app.persistence.errors import RecordConflictError
 from app.persistence.repositories.event_repo import EventRepository
 
 
-def test_conflict_error_mapping(client: TestClient, event_repo: EventRepository):
+def test_conflict_error_mapping(client: TestClient):
     """Saving conflicting records triggers RecordConflictError mapped to HTTP 409."""
-    event = RuntimeEvent(
-        event_id="ev-err-conflict",
-        source_id="agent-1",
-        target_id="tool-1",
-        source_type=NodeType.AGENT,
-        target_type=NodeType.TOOL,
-        action="action_A",
-    )
-    event_repo.save(event)
-
-    # Attempt to post duplicate event_id with conflicting payload
-    conflicting_payload = {
-        "event_id": "ev-err-conflict",
+    payload = {
         "source_id": "agent-1",
         "target_id": "tool-1",
         "source_type": "AGENT",
         "target_type": "TOOL",
-        "action": "CONFLICTING_ACTION_B",
+        "action": "action_A",
     }
-    response = client.post("/api/v1/events", json=conflicting_payload)
+    with patch.object(
+        EventRepository,
+        "save",
+        side_effect=RecordConflictError(
+            "RuntimeEvent with event_id 'ev-err-conflict' already exists with conflicting data."
+        ),
+    ):
+        response = client.post("/api/v1/events", json=payload)
+
     assert response.status_code == 409
     data = response.json()
     assert data["error"] == "Conflict"

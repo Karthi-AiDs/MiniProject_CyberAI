@@ -28,6 +28,7 @@ CyberSentinel is a controlled simulation and research prototype. The persistence
    - Re-saving an identical record produces an idempotent success without duplicate rows.
    - Saving a different record with an existing ID raises an explicit `RecordConflictError`.
    - Batch writes execute within an atomic transaction: any failure rolls back the entire batch.
+   - **Trusted Replay vs. Public Ingestion (H06)**: `EventRepository.save()` and `save_batch()` are trusted in-process replay interfaces that preserve historical `event_id`, UTC `timestamp`, and computed `EventStatus` (`ALLOWED`/`DENIED`). Public REST `POST /api/v1/events` and `/batch` enforce `RuntimeEventCreate` (`extra="forbid"`), rejecting caller-supplied ID/timestamp/status with HTTP 422 and assigning server-owned ID, UTC time, and `PENDING` status.
 
 5. **Input Immutability**:
    - Storage and query operations never mutate caller Pydantic models.

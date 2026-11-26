@@ -13,7 +13,12 @@ from app.common.enums import EventStatus, NodeType
 
 
 class RuntimeEvent(BaseModel):
-    """Raw telemetry event representing an observed agent interaction."""
+    """Trusted internal/replay telemetry event representing an observed agent interaction.
+
+    Used by SimulationEnvironment, ScenarioRunner, and EventRepository for historical
+    replay with preserved event_id, UTC timestamp, and computed EventStatus.
+    Public REST write endpoints must NOT accept this model directly (use RuntimeEventCreate).
+    """
 
     event_id: str = Field(default_factory=lambda: str(uuid4()))
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -32,7 +37,11 @@ class RuntimeEvent(BaseModel):
 
 
 class RuntimeEventCreate(BaseModel):
-    """Schema for ingesting a new runtime event via API."""
+    """Strict public API creation schema for untrusted telemetry ingestion.
+
+    Forbids server-owned top-level fields (event_id, timestamp, status) and unknown
+    extra fields. Nested parameters/context are treated as untrusted client data.
+    """
 
     source_id: str
     target_id: str
@@ -43,3 +52,5 @@ class RuntimeEventCreate(BaseModel):
     resource_id: str | None = None
     parameters: dict = Field(default_factory=dict)
     context: dict = Field(default_factory=dict)
+
+    model_config = {"extra": "forbid"}

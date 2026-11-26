@@ -5,7 +5,8 @@ Endpoints for ingesting, querying, and retrieving runtime telemetry events.
 Storage-only: Ingestion stores events without automatically triggering live threat detection.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
+from uuid import uuid4
 from fastapi import APIRouter, Depends, Query, status
 
 from app.api.dependencies import get_event_repo
@@ -17,56 +18,43 @@ from app.persistence.repositories.event_repo import EventRepository
 router = APIRouter(prefix="/events", tags=["Events"])
 
 
+def _to_server_owned_event(event_in: RuntimeEventCreate) -> RuntimeEvent:
+    """Construct a RuntimeEvent with server-generated ID, UTC receipt time, and PENDING status."""
+    return RuntimeEvent(
+        event_id=str(uuid4()),
+        timestamp=datetime.now(timezone.utc),
+        source_id=event_in.source_id,
+        target_id=event_in.target_id,
+        source_type=event_in.source_type,
+        target_type=event_in.target_type,
+        action=event_in.action,
+        permission=event_in.permission,
+        resource_id=event_in.resource_id,
+        parameters=event_in.parameters,
+        status=EventStatus.PENDING,
+        context=event_in.context,
+    )
+
+
 @router.post("", response_model=RuntimeEvent, status_code=status.HTTP_201_CREATED)
 def create_event(
-    event_in: RuntimeEventCreate | RuntimeEvent,
+    event_in: RuntimeEventCreate,
     repo: EventRepository = Depends(get_event_repo),
 ) -> RuntimeEvent:
-    """Ingest and persist a single runtime telemetry event."""
-    if isinstance(event_in, RuntimeEvent):
-        event = event_in
-    else:
-        event = RuntimeEvent(
-            source_id=event_in.source_id,
-            target_id=event_in.target_id,
-            source_type=event_in.source_type,
-            target_type=event_in.target_type,
-            action=event_in.action,
-            permission=event_in.permission,
-            resource_id=event_in.resource_id,
-            parameters=event_in.parameters,
-            context=event_in.context,
-        )
-    return repo.save(event)
+    """Ingest and persist a single untrusted runtime telemetry event (storage-only, PENDING)."""
+    return repo.save(_to_server_owned_event(event_in))
 
 
 @router.post("/batch", response_model=list[RuntimeEvent], status_code=status.HTTP_201_CREATED)
 def create_events_batch(
-    events_in: list[RuntimeEventCreate | RuntimeEvent],
+    events_in: list[RuntimeEventCreate],
     repo: EventRepository = Depends(get_event_repo),
 ) -> list[RuntimeEvent]:
-    """Ingest a batch of runtime events atomically in a single transaction.
+    """Ingest a batch of untrusted runtime events atomically in a single transaction.
 
-    If any event causes an unresolvable conflict, the entire batch rolls back.
+    All items are validated before persistence; any invalid item rejects the entire batch.
     """
-    events: list[RuntimeEvent] = []
-    for item in events_in:
-        if isinstance(item, RuntimeEvent):
-            events.append(item)
-        else:
-            events.append(
-                RuntimeEvent(
-                    source_id=item.source_id,
-                    target_id=item.target_id,
-                    source_type=item.source_type,
-                    target_type=item.target_type,
-                    action=item.action,
-                    permission=item.permission,
-                    resource_id=item.resource_id,
-                    parameters=item.parameters,
-                    context=item.context,
-                )
-            )
+    events = [_to_server_owned_event(item) for item in events_in]
     return repo.save_batch(events)
 
 

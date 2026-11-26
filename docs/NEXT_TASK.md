@@ -1,6 +1,6 @@
 # NEXT TASK — Backend Hardening H06: Separate Untrusted API Event Ingestion From Trusted Historical Replay
 
-**Status:** READY FOR IMPLEMENTATION — H06 ONLY.  
+**Status:** COMPLETED (H06 verified locally and pushed for review).  
 **Repository:** `Karthi-AiDs/MiniProject_CyberAI`, branch `main`.  
 **Reviewed baseline:** `06ef09ce3a5504f3e4e291a3ae19c7cec77d76aa` (H05 atomic incident audit logging).  
 **Most recent verification reported by Antigravity:** 800 pytest passes, 44 focused persistence/API, 33 integration, mypy clear across 98 files, seven canonical scenarios, 27-case evaluation TP=13 / TN=14 / FP=0 / FN=0. Source-reviewed, not independently executed or CI-confirmed. Reproduce after H06.  
@@ -84,3 +84,13 @@ In contrast, the trusted simulation/replay/persistence path `EventRepository.sav
 **Phase 17:** Streamlit UI deferred until final backend acceptance.
 
 **Antigravity handoff:** Read this file, implement **H06 ONLY**, verify, commit and push, then return for ChatGPT review.
+
+### H06 Verification Record
+- **Focused API & persistence tests (`tests/api/test_events.py`, `tests/unit/test_persistence.py`)**: 52 passed, 0 failed (1 Starlette deprecation warning)
+- **API & integration tests (`tests/api/`, `tests/integration/`)**: 86 passed, 0 failed (1 Starlette deprecation warning)
+- **Full pytest suite (`tests/ -q`)**: 812 passed, 0 failed, 0 skipped (1 Starlette `BlockingPortal` deprecation warning)
+- **Type check (`mypy app/ tests/evaluation/`)**: Success: no issues found in 98 source files
+- **Bytecode compile (`compileall -q app/ tests/`)**: Exit 0
+- **Scenario runner (`python -m app.simulation.runner --all --json-detail`)**: Exit 0
+- **Evaluation CLI (`python -m app.evaluation.cli --all --json`)**: Exit 0 (27 cases, TP=13, TN=14, FP=0, FN=0)
+- **Residual limitations**: Public `POST /api/v1/events` and `/batch` remain unauthenticated and unbounded in payload/rate until `H07`; `source_id`/`target_id` are untrusted client telemetry assertions.

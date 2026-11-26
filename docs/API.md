@@ -28,8 +28,11 @@ python -m uvicorn app.main:app --reload --port 8000
    - `is_executed` is **always** `False`.
    - `requires_approval` is **always** `True`.
    - No execution routes exist. The system evaluates and recommends, but does not execute destructive actions on agents or infrastructure.
-2. **Storage-Only Ingestion**:
-   - Ingesting a runtime event stores it reliably using the Phase 13 persistence engine. It does not trigger automatic real-time pipeline execution in this phase.
+2. **Untrusted Public Ingestion vs. Trusted Internal Replay (H06 — Breaking Write-Contract Change)**:
+   - Public `POST /api/v1/events` and `POST /api/v1/events/batch` accept **only** `RuntimeEventCreate` (`extra="forbid"`). Caller-supplied `event_id`, `timestamp`, `status`, or unknown top-level fields are rejected with **HTTP 422** (no partial batch writes).
+   - On accepted ingestion, the server generates `event_id` (UUID4), sets UTC receipt `timestamp`, and forces `status="PENDING"`. Clients read the server-assigned `event_id` from the `201 Created` response for subsequent `GET /api/v1/events/{event_id}` queries.
+   - `source_id`, `target_id`, `parameters`, and `context` are **untrusted client telemetry** (never verified identity, authorization decision, or trusted workflow provenance). Storage-only: ingestion does not run detection or authorization.
+   - Trusted historical replay (`EventRepository.save` / `save_batch` / `ScenarioRunner.persist_run`) remains strictly in-process and preserves historical `event_id`, UTC `timestamp`, and `ALLOWED`/`DENIED` statuses. No public HTTP replay endpoint exists.
 3. **Append-Only Audit Trail**:
    - Audit records cannot be updated or deleted via the API.
 4. **Idempotency & Conflict Safety**:
