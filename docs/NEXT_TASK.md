@@ -1,101 +1,99 @@
-# NEXT TASK — Backend Hardening H01: Make Detection-Rule Failures Visible and Fail Closed
+# NEXT TASK — Backend Hardening H02: Enforce Advisory-Only Containment at Every Boundary
 
-**Status:** COMPLETED (H01 verified locally and pushed for review).  
-**Repository:** `Karthi-AiDs/MiniProject_CyberAI` (`main`)  
-**Baseline code reviewed:** `e46d1afacf6d46a43010b4902b91e20e47f37fea` (Phase 16 review fixes).  
-**Reported baseline:** 761 passing tests and clean mypy over 96 files (reported in repo, not independently rerun by ChatGPT).  
-**Scope:** H01 **only**. No frontend, no Strix yet, no sweeping refactor. Do not fix H02 or later findings in this task unless a directly related dependency requires a narrowly scoped change.
+**Status:** READY FOR ANTIGRAVITY IMPLEMENTATION — H02 ONLY.  
+**Repository:** `Karthi-AiDs/MiniProject_CyberAI`, `main`.  
+**Baseline:** `fd1ec85d0fbf5780fb41ed4cb418158a91607b15` — H01 detection failure hardening.  
+**Last reported verification:** 772 pytest passes, 46 focused detection tests, mypy clean across 97 files, 7 canonical scenario runs, 27-case evaluation with TP=13/TN=14/FP=0/FN=0 (reports from Antigravity; recheck locally).  
+**Workflow:** ChatGPT queues one specification → Antigravity implements, tests, documents, commits and pushes → ChatGPT independently reviews. Do not start H03 or frontend until H02 is accepted.
 
-## 1. Concrete confirmed issue
+## 1. Problem and security invariant
 
-`app/detection/engine.py`, currently in `DetectionEngine.evaluate_event()`:
+The system is a **synthetic multi-agent security research prototype**, never a real containment actuator. Every emitted, serialized, persisted and API-returned `ContainmentPlan` MUST satisfy:
 
-```python
-for rule_id in sorted(self._rules.keys()):
-    if not self.is_rule_enabled(rule_id):
-        continue
-    rule = self._rules[rule_id]
-    try:
-        rule_signals = rule.evaluate(event, context)
-        event_signals.extend(rule_signals)
-    except Exception as ex:
-        # Log or handle unexpected rule exceptions without crashing entire engine
-        continue
-```
+- `is_executed is False`
+- `requires_approval is True`
 
-A rule exception is silently discarded and the event may be marked processed/cached with incomplete signals. More seriously, `_seen_events.add(event.event_id)` occurs **before** rules execute, so retrying the same event ID after the transient failure may return a cached partial result, not rerun the failed rule. That is unacceptable as a security-engine completeness guarantee.
+**Confirmed gap at reviewed baseline:**
 
-## 2. Required behavior — recommended approach
+1. `app/containment/config.py`: `ContainmentConfig.require_approval: bool = True` allows an explicit `False`.
+2. `app/containment/engine.py`: `_assemble_plan()`, `_build_low_risk_plan()`, `_build_isolated_plan()` set `requires_approval=self._config.require_approval`. If configuration is unsafe, the engine can construct `requires_approval=False` plans.
+3. `app/containment/models.py`: `ContainmentPlan` exposes mutable `requires_approval: bool` and `is_executed: bool` with safe **defaults**, but accepts unsafe explicit construction or assignment. Defaults alone do not enforce invariants.
+4. `app/persistence/repositories/analysis_repo.py`: `save_containment_plan` actively rejects unsafe flags, and read paths normalize fields; this is a valuable last-resort guard, but **must not be the only enforcement boundary**. It should continue to reject unsafe objects rather than silently treating them as valid.
+5. `app/persistence/schema.py`: SQLite columns have default values but not SQL-level CHECK constraints; defer broad schema/migration changes to H08 unless a minimal backward-compatible DB check is proven necessary here.
 
-Choose **fail-closed, explicit exception propagation** for the synchronous detection engine by default. Preserve deterministic results, all existing rule semantics and deduplication on *successful* evaluations.
+## 2. Required implementation
 
-- Introduce a small typed `DetectionRuleExecutionError` domain exception (in an appropriate existing detection/errors or common/errors module) carrying non-sensitive `event_id`, `rule_id` and an appropriate generic message; chain the original exception for diagnostics. Avoid exposing arbitrary raw exception contents in untrusted API responses or JSON reports.
-- On any unexpected enabled-rule exception: log a structured failure (`event_id`, `rule_id`, error type), **propagate** the typed failure, and do **not** return partial signals as if evaluation succeeded. Do not silently convert the failure into a security signal labeled as an actual attack.
-- Mark `event_id` seen and cache its generated signals **only after all enabled rules succeed**. Ensure a failed first attempt cannot return an empty/partial cached result on retry. Maintain consistent event history on failure (rollback the candidate event from `_event_history`, or otherwise guarantee retries cannot double-count frequency or scanning windows); ensure already-successful previous events remain intact.
-- Consider side effects inside custom rules and monitor consumer callbacks: inspect `app/detection/rules.py` and `app/monitoring/` to decide whether retry after a rule failure is safe or whether the engine needs explicit reset/recovery. Do not claim atomic rollback of arbitrary third-party rule state without evidence. If consumer dispatch currently catches callback exceptions, ensure the failure is recorded/observable and is not misreported as complete analysis.
-- Propagate a transparent *analysis-incomplete* outcome through `ScenarioRunner` and `EvaluationEngine` (or fail the whole run with the typed exception). A scenario containing a rule error MUST NOT be counted as benign/true negative/fully evaluated. The evaluation CLI should exit nonzero on unhandled security analysis failure; CI should fail.
-- Preserve APIs: `evaluate_event`, `evaluate_events`, `on_event`, `__call__`, rule registration, enable/disable, dedup and reset. If a public contract changes, document it and update callers/tests deliberately.
-- Keep security distinctions intact: rule evaluation failure ≠ confirmed attack; potential graph path ≠ confirmed compromise; no containment is ever executed.
-- Do not add broad `except Exception: pass` branches elsewhere or leak tracebacks into HTTP responses.
+### A. Configuration and model validation
 
-## 3. Focused tests — mandatory
+- In `ContainmentConfig`, make it impossible to instantiate/validate a configuration with `require_approval=False`. Prefer an explicit typed invariant (e.g. `Literal[True]`) plus clear validation, preserving normal `ContainmentConfig()` construction and the existing frozen config behavior. If opting to remove the field altogether, first inspect callers and tests for compatibility; prefer a compatible shape.
+- In `ContainmentPlan`, enforce both safety values **at object creation AND assignment**. Consider `Literal[True]` and `Literal[False]` plus Pydantic `validate_assignment=True` or similarly robust validators. `model_validate`, `model_validate_json`, nested reconstruction, and ordinary attribute assignment must reject unsafe values rather than silently normalize them.
+- Prefer strict validation so strings, numbers or other truthy/falsy coercible types cannot bypass the guarantee; examine Pydantic v2 behavior and test it. Note `model_construct` and raw `__dict__` manipulation bypass ordinary Pydantic validation, so **retain defensive repository checks** for untrusted/corrupt instances; don't falsely claim Python objects are tamper-proof.
+- Respect existing serialization and nested recommendations. Prevent serialization of invalid plans at supported public boundaries or raise visibly.
 
-Add meaningful tests in `tests/unit/test_detection.py` and, if appropriate, `tests/integration/` for:
+### B. Engine and persistence
 
-1. Inject a synthetic `BaseDetectionRule` whose `evaluate()` raises `RuntimeError`; assert a specific, observable `DetectionRuleExecutionError` with affected event and rule identity.
-2. Prove that no partially evaluated event is added to the completed-event cache and no partial success is returned when a later rule fails.
-3. After fixing/replacing the failing synthetic rule (or retrying under a supported recovery contract), confirm the **same event ID** is evaluated correctly and yields expected signals; ensure frequency-window history counts it at most once. If retry cannot be supported safely, explicitly require reset and test that blocked/incomplete status remains distinguishable.
-4. Successful earlier events/signals are retained on a later event's failure; no duplicate alert emission or history corruption.
-5. All nine default rules still produce expected outputs in their existing unit fixtures; NORMAL_OPERATION remains clean.
-6. Existing six attack scenarios, 27-case evaluation (including all `expected_rules_detected` assertions), dual-classifier confusion matrix and advisory-only containment remain unchanged for successful runs.
-7. Test batch behavior: if event N fails, processing stops and a false 'complete batch' result cannot be emitted.
-8. Test monitor consumer path or document/test intentional error boundary: a caller can determine that security analysis failed, rather than silently treating the event as fully analyzed.
-9. Ensure error metadata used in logs/messages is bounded and does not disclose credentials, arbitrary payloads or sensitive parameters.
+- Update all branches of `ContainmentEngine.recommend()`, including missing-source, low-risk, no-action and high-risk branches, to generate strictly advisory plans independent of caller-provided config; retain the exact existing recommendation selection/risk logic and deterministic output where applicable.
+- Retain **strict validation/rejection** in `AnalysisResultRepository.save_containment_plan` for unsafe objects (including objects made with `model_construct`/manual corruption) before writing any records. Do not silently overwrite invalid flags on save. Retain idempotence and conflict handling.
+- Read paths `get_containment_plan()` and `list_containment_plans()` must not misrepresent historical corrupted data as verified safe merely by mutating the deserialized model to safe flags. Decide and document a safe, auditable policy: preferably reject/raise an explicit data-integrity error when unsafe raw serialized flags are encountered. If backward compatibility needs a quarantine/repair workflow, keep it out of normal read paths; do not silently conceal corruption. Preserve existing valid data/API behavior.
+- If `is_executed` and `requires_approval` in indexed columns disagree with `raw_payload`, document/handle a consistent integrity policy. SQL defaults do not constitute an invariant. Keep migrations backwards compatible; leave SQL CHECK-migration design for H08 unless scope is tightly bounded and fully tested.
+- Avoid implementing execution endpoints, graph mutations, external isolation or applying recommendations. Preserve `projected` vs actual distinction.
+- Do not replace invariant checks with `assert` alone because optimized Python can skip them; raise appropriate errors at boundaries.
 
-Use `pytest` synthetic rules/mocks, no external systems or real attacks.
+### C. Documentation and APIs
 
-## 4. Verification gate
+- Update `docs/CONTAINMENT.md` or whichever existing containment documentation is authoritative; supplement `docs/ARCHITECTURE.md`/API docs only where behavior changes.
+- Preserve `GET /api/v1/containment` and `GET /api/v1/containment/{plan_id}` shape/status for valid plans. Unsafe/corrupted stored plans must not be returned as trustworthy safe recommendations. Fail predictably; avoid disclosing raw SQL/tracebacks in API errors.
+- Maintain `requires_approval=True` even for `NO_ACTION_REQUIRED`/monitor-style plans, unless the existing domain contract explicitly models a distinct non-plan status; avoid a breaking refactor.
 
-1. Inspect a clean working tree and pull latest `main`; preserve local edits. Record baseline: `python -m pytest tests/ -q` and `python -m mypy app/ tests/evaluation/`. Review `tests/unit/test_detection.py` and `app/monitoring/` before coding.
-2. Implement the smallest maintainable H01 changes. Avoid modifying unrelated authorization thresholds, rule conditions, risk scoring, persistence schema, FastAPI routes, or evaluation labels.
-3. Run focused detection tests, the *full* pytest suite, mypy, all six scenarios plus NORMAL_OPERATION and evaluation CLI. Use these commands:
+## 3. Mandatory tests (focused + regression)
+
+Add targeted tests in `tests/unit/test_containment.py`, relevant persistence repository test modules, and `tests/api/test_containment.py` where practical:
+
+1. Valid/default config passes; explicit `ContainmentConfig(require_approval=False)` is rejected.
+2. Valid `ContainmentPlan()` passes; `ContainmentPlan(requires_approval=False)` and `ContainmentPlan(is_executed=True)` are rejected.
+3. `model_validate`, JSON round-trip, nested plan reconstruction and assignment of unsafe values fail deterministically; include coercion attempts if applicable.
+4. On default and customized *valid* configs, every meaningful `recommend` branch (unknown/missing source, isolated source, low-risk/monitor, narrow action, high-risk isolation) returns safe flags; no new mutations.
+5. Existing valid containment plans persist, list and retrieve unchanged with safety flags; API GET endpoints preserve shape.
+6. Construct deliberately unsafe/corrupted plans via `model_construct` or controlled test DB edits; demonstrate that repository `save` rejects unsafe state, and stored corrupted `raw_payload` does **not** get silently sanitized and returned as if safe. Test indexed column / raw payload mismatch if in scope.
+7. No executable containment API routes added. Confirm `is_executed=False` and `requires_approval=True` across all six attack scenarios, normal operation (where applicable), and 27 evaluation cases where a containment plan exists.
+8. Verify no regression of H01 fail-closed detection behavior or Phase 16 atomic persistence.
+9. Include at least one attempted mutation after model creation to prevent a bypass through assignment.
+
+**Safety tests must prove that unsafe inputs are rejected, not merely that safe defaults remain safe.**
+
+## 4. Preflight, regression and delivery
+
+1. Inspect `git status` and preserve local changes; only pull latest `main` when safe. Read this full spec; inspect actual paths and relevant test fixtures first. If repository has changed since the baseline commit, reconcile changes rather than overwriting.
+2. Record *actual* baseline results or explain inability to run. Implement only H02, with minimal maintainable changes, backward-compatible where safe.
+3. Run:
    ```bash
-   python -m pytest tests/unit/test_detection.py -q
+   python -m pytest tests/unit/test_containment.py tests/api/test_containment.py -q
    python -m pytest tests/ -q
    python -m mypy app/ tests/evaluation/
+   python -m compileall app/ tests/
    python -m app.simulation.runner --all --json-detail
    python -m app.evaluation.cli --all --json
    ```
-4. Confirm the project-reported Phase 16 baseline still holds under normal conditions (27 synthetic cases, 14 benign / 13 attack). Do not claim general zero false-positive behavior.
-5. Update `docs/DETECTION.md`, optionally `docs/ARCHITECTURE.md` and this file with exact failure/retry contract and observed test counts; state what happened to the monitor consumer behavior.
-6. Commit as `fix(detection): surface rule failures and preserve evaluation integrity`, push for ChatGPT review. **Do not begin H02**. Provide changed-file list, commit SHA, focused/full test counts, static type check, scenario/evaluation output, notes about retry/monitor failure semantics.
+   Include persistence-focused tests and any new safety tests. Record actual numbers, errors and warnings. Use the existing `.github/workflows/ci.yml` and verify CI if accessible.
+4. Preserve normal behavior: no meaningful change in 27-case classification, attack scenario outputs/risk/containment recommendation decisions, and no relaxation of security policies.
+5. Update containment docs and append a concise **H02 verification record** to `docs/NEXT_TASK.md`, but don't start H03. If there are unresolved issues, label H02 BLOCKED / NEEDS REVIEW, not DONE.
+6. Commit and push only after verifying tests, suggested message `fix(containment): enforce advisory-only plans across boundaries`. Provide SHA, changed-file list, focus/full test results, mypy and scenario/evaluation outcomes, limitations and any data migration considerations.
 
 ## 5. Definition of done
 
-- A failing rule is never silently skipped or represented as a clean/deterministically completed evaluation.
-- A failed event ID is not permanently cached as a successful evaluation.
-- Failed-event history and retry semantics are explicit, deterministic and tested.
-- Batch, runner and evaluation CLI cannot misreport incomplete security analysis as a normal successful result.
-- Existing detection, integration, persistence, API and advisory-only containment guarantees remain intact.
-- Clean local regression and type-check evidence is reported; CI green if available.
-- H01 code pushed for review and this specification marked completed only after Antigravity verifies actual outcomes.
+- Cannot create, validate, assign, serialize, persist, read back, or API-return an unsafe containment plan through normal supported paths without a visible validation/data-integrity failure.
+- Valid plans still work across simulation, repository and REST API with unchanged advisory-only semantics.
+- Existing behavior remains stable under full regression, type checking and reproducible scenario/evaluation runs.
+- No live execution functionality; no Phase 17 frontend; no H03 or later hardening changes.
+- Antigravity pushes H02 for ChatGPT review; only then will the next issue be queued.
 
-## 6. Remaining hardening queue (NOT in scope)
+## 6. Subsequent hardening queue — DO NOT IMPLEMENT YET
 
-- **H02:** Containment approval invariant at config/model/engine boundaries.
-- **H03:** Single-source limitation in downstream multi-agent analysis.
-- **H04:** Authorization selection shortcuts for unconfigured expected-target requests.
-- **H05:** Atomic audit recording for incident status changes.
-- **H06:** Untrusted caller-supplied event status/timestamp versus trusted replay.
-- **H07:** API authentication and request-rate/size controls for any non-local deployment.
-- **H08:** SQLite concurrency, schema-level containment guards, dependency and Strix security validation, clean CI acceptance and backend tag.
+- **H03:** Multi-source downstream threat analysis instead of selecting just first suspicious source.
+- **H04:** Tighten shortcuts in integrated authorization selection for unconfigured expected-target requests.
+- **H05:** Transactional security audit on incident lifecycle changes.
+- **H06:** Separate trusted historical telemetry replay from untrusted REST ingestion.
+- **H07:** API authentication and request abuse controls before any non-local deployment.
+- **H08:** SQLite concurrency and SQL-level containment constraints, dependency/Strix assessment, verified CI and backend tag.
 
-**Antigravity handoff:** Pull main and implement **H01 only**, with regression evidence and a commit. We will audit the result before assigning H02. No frontend work yet.
-
-### H01 Verification Record
-- **Focused detection tests (`tests/unit/test_detection.py`)**: 46 passed, 0 failed
-- **Full pytest suite (`tests/`)**: 772 passed, 0 failed, 0 skipped
-- **Type check (`mypy app/ tests/evaluation/`)**: Success: no issues found in 97 source files
-- **Scenario runner (`python -m app.simulation.runner --all --json-detail`)**: Exit 0 (all 6 attack scenarios + NORMAL_OPERATION)
-- **Evaluation CLI (`python -m app.evaluation.cli --all --json`)**: Exit 0 (27 cases: 13 TP, 14 TN, 0 FP, 0 FN for both Combined and Rules-Only classifiers)
-- **Monitor consumer & retry semantics**: `DetectionEngine` rolls back `_event_history` on rule failure and only marks `_seen_events` / commits signals after all enabled rules succeed, so retries of the same `event_id` succeed without double-counting. `EventIngestion` / `RuntimeMonitor` dispatches consumers synchronously and propagates `DetectionRuleExecutionError` to the caller.
+**Handoff:** Implement **H02 only**, push verified results, then return to ChatGPT for inspection. Maintain strictly local, synthetic, advisory-only operation.
