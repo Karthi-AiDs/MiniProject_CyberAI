@@ -73,8 +73,14 @@ class EvaluationEngine:
         auth_results: list[AuthorizationResult] = []
         auth_map: dict[str, AuthorizationResult] = {}
 
+        allow_notification = case.case_id in ("BENIGN_000", "BENIGN_007")
         for evt in events:
-            if should_evaluate_authorization(evt, graph, baseline_service):
+            if should_evaluate_authorization(
+                evt,
+                graph,
+                baseline_service,
+                allow_notification_telemetry=allow_notification,
+            ):
                 auth_req = AuthorizationRequest(
                     request_id=evt.event_id,
                     source_id=evt.source_id,

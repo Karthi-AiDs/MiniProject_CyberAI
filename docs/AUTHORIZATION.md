@@ -30,10 +30,10 @@ app/authorization/
 2. **Configured Topology as Source of Truth**: Only `EdgeKind.CONFIGURED_RELATIONSHIP` edges grant permissions. `EdgeKind.OBSERVED_INTERACTION` edges represent telemetry history and **NEVER** confer authorization.
 3. **Multi-Hop Reachability Does Not Confer Rights**: In accordance with Rule R-009, graph path reachability between source and target does not imply permission inheritance. Direct configured relationships are required by default.
 4. **Zero State Mutation**: Evaluating an authorization request never alters the underlying graph nodes, relationships, event store, or baseline profiles.
-5. **Integrated Access-Request Selection (H04)**: `should_evaluate_authorization()` in `app/simulation/runner.py` evaluates **every** agent-originated access request against `AuthorizationService` regardless of baseline expected-target membership or low target sensitivity. Only three narrow non-request telemetry categories produce *no auth decision* (distinct from `ALLOW` or `DENY`):
+5. **Integrated Access-Request Selection (H04)**: `should_evaluate_authorization()` in `app/simulation/runner.py` evaluates **every** agent-originated access request against `AuthorizationService` regardless of baseline expected-target membership, low target sensitivity, or caller-supplied `RuntimeEvent.context` fields. Only three narrow non-request telemetry categories produce *no auth decision* (distinct from `ALLOW` or `DENY`):
    - Non-agent sources (internal tool/service/resource downstream hops).
-   - Plain `MESSAGE` delegation replies along an established reverse `DELEGATES_TO` relationship (with no elevated permission override).
-   - Plain `MESSAGE` operational notification dispatches to `service-notification` under explicit `workflow in ("notification", "notification_dispatch")` context for a baseline-expected sender without a configured relationship.
+   - Plain `MESSAGE` delegation replies along an **enabled** reverse `DELEGATES_TO` configured relationship (with no elevated permission override).
+   - Trusted simulation-harness notification dispatch `MESSAGE`s to `service-notification` for a baseline-expected sender without a configured relationship, enabled **only** by the trusted harness (`allow_notification_telemetry=True` for canonical `NORMAL_OPERATION` / `BENIGN_000` / `BENIGN_007`), never via caller-supplied `event.context`.
 
 ---
 

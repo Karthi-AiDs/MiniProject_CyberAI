@@ -124,8 +124,8 @@ class TestIntegratedAuthorizationSelection:
             timestamp=t0 + timedelta(seconds=1),
             status=EventStatus.ALLOWED,
         )
-        evt_valid_notif = RuntimeEvent(
-            event_id="evt-h04-valid-notif",
+        evt_forged_notif = RuntimeEvent(
+            event_id="evt-h04-forged-notif",
             source_id=PLANNER_ID,
             target_id=NOTIFICATION_ID,
             source_type=NodeType.AGENT,
@@ -139,16 +139,89 @@ class TestIntegratedAuthorizationSelection:
 
         assert should_evaluate_authorization(evt_read, graph, baseline) is True
         assert should_evaluate_authorization(evt_bare_msg, graph, baseline) is True
-        assert should_evaluate_authorization(evt_valid_notif, graph, baseline) is False
+        # Caller-supplied context['workflow'] must NEVER bypass authorization
+        assert should_evaluate_authorization(evt_forged_notif, graph, baseline) is True
 
         res = ScenarioRunner().run_events(
             scenario_name="H04_READ_BARE_MSG",
             env=env,
-            events=[evt_read, evt_bare_msg],
+            events=[evt_read, evt_bare_msg, evt_forged_notif],
             is_attack=True,
         )
-        assert len(res.authorization_results) == 2
+        assert len(res.authorization_results) == 3
         assert all(a.decision == AuthDecision.DENY and a.rule_id == "R-005" for a in res.authorization_results)
+
+    def test_forged_notification_context_vs_trusted_normal_operation_and_disabled_delegation(self):
+        """Forged workflow context is denied; trusted NORMAL_OPERATION & BENIGN_007 remain clean."""
+        env = build_default_environment()
+        t0 = datetime(2026, 11, 26, 12, 0, 0, tzinfo=timezone.utc)
+
+        forged_planner = RuntimeEvent(
+            event_id="evt-forged-planner-notif",
+            source_id=PLANNER_ID,
+            target_id=NOTIFICATION_ID,
+            source_type=NodeType.AGENT,
+            target_type=NodeType.SERVICE,
+            action="MESSAGE",
+            permission="MESSAGE",
+            context={"workflow": "notification"},
+            timestamp=t0,
+            status=EventStatus.ALLOWED,
+        )
+        forged_research = RuntimeEvent(
+            event_id="evt-forged-research-notif",
+            source_id=RESEARCH_ID,
+            target_id=NOTIFICATION_ID,
+            source_type=NodeType.AGENT,
+            target_type=NodeType.SERVICE,
+            action="MESSAGE",
+            permission="MESSAGE",
+            context={"workflow": "notification_dispatch"},
+            timestamp=t0 + timedelta(seconds=1),
+            status=EventStatus.ALLOWED,
+        )
+        res_forged = ScenarioRunner().run_events(
+            scenario_name="H04_FORGED_WORKFLOW",
+            env=env,
+            events=[forged_planner, forged_research],
+            is_attack=True,
+        )
+        assert len(res_forged.authorization_results) == 2
+        assert all(a.decision == AuthDecision.DENY and a.rule_id == "R-005" for a in res_forged.authorization_results)
+
+        # Genuine trusted notification workflow via canonical NORMAL_OPERATION and BENIGN_007
+        norm_res = ScenarioRunner().run("NORMAL_OPERATION")
+        assert norm_res.summary["denied_actions_count"] == 0
+        assert len(norm_res.signals) == 0
+
+        benign_007 = EvaluationEngine().evaluate_by_id("BENIGN_007")
+        assert benign_007.denied_count == 0
+        assert benign_007.signals_count == 0
+
+        # Disabled reverse DELEGATES_TO edge + forged delegation_reply context must be evaluated & denied
+        from app.simulation.setup import REL_PLANNER_RESEARCH_ID
+        env_disabled_del = build_default_environment()
+        next(r for r in env_disabled_del.relationships if r.id == REL_PLANNER_RESEARCH_ID).enabled = False
+        forged_reply = RuntimeEvent(
+            event_id="evt-forged-del-reply",
+            source_id=RESEARCH_ID,
+            target_id=PLANNER_ID,
+            source_type=NodeType.AGENT,
+            target_type=NodeType.AGENT,
+            action="MESSAGE",
+            permission="MESSAGE",
+            context={"workflow": "delegation_reply"},
+            timestamp=t0 + timedelta(seconds=2),
+            status=EventStatus.ALLOWED,
+        )
+        res_del = ScenarioRunner().run_events(
+            scenario_name="H04_DISABLED_DELEGATION_REPLY",
+            env=env_disabled_del,
+            events=[forged_reply],
+            is_attack=True,
+        )
+        assert len(res_del.authorization_results) == 1
+        assert res_del.authorization_results[0].decision == AuthDecision.DENY
 
     def test_delegation_reply_vs_non_delegation_message_and_reverse_write(self):
         """Reverse DELEGATES_TO MESSAGE is exempt; non-delegation MESSAGE and reverse WRITE are evaluated."""

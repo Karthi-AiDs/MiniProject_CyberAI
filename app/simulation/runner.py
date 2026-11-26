@@ -205,18 +205,21 @@ def should_evaluate_authorization(
     event: RuntimeEvent,
     graph: Any,
     baseline_service: BaselineService,
+    *,
+    allow_notification_telemetry: bool = False,
 ) -> bool:
     """Determine whether a runtime event represents an agent access request requiring policy evaluation.
 
     Every agent-originated access request is evaluated against the configured policy graph
-    regardless of baseline expected-target membership or low target sensitivity.
+    regardless of baseline expected-target membership, low target sensitivity, or caller-supplied
+    RuntimeEvent.context fields.
 
     Narrow non-request telemetry exemptions:
     1. Non-agent sources (internal downstream tool/service hops).
-    2. Routine delegation reply MESSAGEs along an established reverse DELEGATES_TO edge
-       (with no elevated permission override).
-    3. Routine operational notification dispatch MESSAGEs to NOTIFICATION_ID under explicit
-       notification workflow context for a baseline-expected notification sender.
+    2. Routine delegation reply MESSAGEs along an enabled reverse DELEGATES_TO configured
+       relationship (with no elevated permission override).
+    3. Trusted simulation-harness notification dispatch MESSAGEs from PLANNER_ID to
+       NOTIFICATION_ID, enabled only via explicit harness flag (never via event.context).
     """
     if event.source_type != NodeType.AGENT and event.source_type != NodeType.AGENT.value:
         return False
@@ -224,23 +227,23 @@ def should_evaluate_authorization(
     normalized_perm = event.permission.upper().strip() if event.permission else None
     is_plain_message = event.action == "MESSAGE" and normalized_perm in (None, "MESSAGE")
 
-    # 1. Narrow exemption: routine delegation reply along reverse DELEGATES_TO edge
+    # 1. Narrow exemption: routine delegation reply along an enabled reverse DELEGATES_TO edge
     if is_plain_message:
         reverse_rels = graph.get_configured_relationships(
             source_id=event.target_id, target_id=event.source_id
         )
         if any(
-            r.get("relationship_type") in ("DELEGATES_TO", RelationshipType.DELEGATES_TO.value)
+            r.get("enabled", True)
+            and r.get("relationship_type") in ("DELEGATES_TO", RelationshipType.DELEGATES_TO.value)
             for r in reverse_rels
         ):
             return False
 
-    # 2. Narrow exemption: explicit operational notification dispatch telemetry
+    # 2. Narrow exemption: trusted harness-level notification telemetry (never via event.context)
     if (
-        is_plain_message
+        allow_notification_telemetry
+        and is_plain_message
         and event.target_id == NOTIFICATION_ID
-        and isinstance(event.context, dict)
-        and event.context.get("workflow") in ("notification", "notification_dispatch")
         and not graph.get_configured_relationships(
             source_id=event.source_id, target_id=event.target_id
         )
@@ -305,6 +308,7 @@ class ScenarioRunner:
             description=description,
             expected_rules=meta.get("expected_rules", []),
             is_attack=meta.get("is_attack", False),
+            allow_notification_telemetry=(canonical_name == "NORMAL_OPERATION"),
         )
 
     def run_events(
@@ -317,6 +321,7 @@ class ScenarioRunner:
         description: str = "Custom synthetic event stream",
         expected_rules: list[str] | None = None,
         is_attack: bool = False,
+        allow_notification_telemetry: bool = False,
     ) -> ScenarioRunResult:
         """Execute the full security pipeline on a provided event sequence."""
         canonical_name = scenario_name
@@ -333,7 +338,12 @@ class ScenarioRunner:
         auth_map: dict[str, AuthorizationResult] = {}
 
         for evt in events:
-            if should_evaluate_authorization(evt, graph, baseline_service):
+            if should_evaluate_authorization(
+                evt,
+                graph,
+                baseline_service,
+                allow_notification_telemetry=allow_notification_telemetry,
+            ):
                 auth_req = AuthorizationRequest(
                     request_id=evt.event_id,
                     source_id=evt.source_id,
