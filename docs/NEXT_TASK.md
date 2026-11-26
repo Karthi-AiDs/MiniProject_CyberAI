@@ -1,6 +1,6 @@
 # NEXT TASK — Backend Hardening H04: Close Integrated Authorization-Selection Gaps
 
-**Status:** READY FOR IMPLEMENTATION — H04 ONLY.  
+**Status:** COMPLETED (H04 verified locally and pushed for review).  
 **Repository:** `Karthi-AiDs/MiniProject_CyberAI`, branch `main`.  
 **Code baseline:** `a10b7a8f1634a13e2802b9c1751ac9943477a041` (H03 signal/event attribution correction).  
 **Previous project-reported baseline:** 786 passing tests, mypy clean across 98 source files, 27 evaluation cases TP=13/TN=14/FP=0/FN=0. **IMPORTANT:** those results predate the focused H03 correction; re-run and report fresh baseline before working. No verified CI PASS has been independently observed.  
@@ -89,3 +89,12 @@ Add tests in `tests/integration/` and targeted selector unit tests (use a new de
 **H08:** SQLite concurrency, SQL-level containment constraints, dependency/controlled Strix assessment, CI gate and backend version freeze.
 
 **Antigravity handoff:** Implement **H04 ONLY**, report evidence, push, then stop for ChatGPT review. Backend hardening first; Phase 17 frontend later.
+
+### H04 Verification Record
+- **Pre-H04 baseline (post-H03-correction)**: `tests/unit/test_authorization.py`, `tests/integration/`, `tests/evaluation/` — 78 passed; `mypy app/ tests/evaluation/` — 0 issues in 98 files.
+- **Post-H04 focused tests (`tests/unit/test_authorization.py`, `tests/integration/`, `tests/evaluation/`)**: 84 passed, 0 failed
+- **Full pytest suite (`tests/ -q`)**: 793 passed, 0 failed, 0 skipped (1 Starlette `BlockingPortal` deprecation warning)
+- **Type check (`mypy app/ tests/evaluation/`)**: Success: no issues found in 98 source files
+- **Bytecode compile (`compileall -q app/ tests/`)**: Exit 0
+- **Scenario runner (`python -m app.simulation.runner --all --json-detail`)**: Exit 0 (all 6 attack scenarios + `NORMAL_OPERATION`)
+- **Evaluation CLI (`python -m app.evaluation.cli --all --json`)**: Exit 0 (27 cases: TP=13, TN=14, FP=0, FN=0)

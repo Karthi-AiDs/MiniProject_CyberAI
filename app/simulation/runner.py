@@ -64,7 +64,7 @@ from app.simulation.scenarios import (
     get_scenario_metadata,
     run_scenario,
 )
-from app.simulation.setup import build_default_environment
+from app.simulation.setup import NOTIFICATION_ID, build_default_environment
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -208,37 +208,46 @@ def should_evaluate_authorization(
 ) -> bool:
     """Determine whether a runtime event represents an agent access request requiring policy evaluation.
 
-    Downstream pipeline execution (e.g. tool -> service, service -> database) and
-    routine return messages in an established delegation (worker -> delegator)
-    do not represent new access requests.
+    Every agent-originated access request is evaluated against the configured policy graph
+    regardless of baseline expected-target membership or low target sensitivity.
+
+    Narrow non-request telemetry exemptions:
+    1. Non-agent sources (internal downstream tool/service hops).
+    2. Routine delegation reply MESSAGEs along an established reverse DELEGATES_TO edge
+       (with no elevated permission override).
+    3. Routine operational notification dispatch MESSAGEs to NOTIFICATION_ID under explicit
+       notification workflow context for a baseline-expected notification sender.
     """
     if event.source_type != NodeType.AGENT and event.source_type != NodeType.AGENT.value:
         return False
 
-    # Check if this is a response message in an established delegation
-    reverse_rels = graph.get_configured_relationships(
-        source_id=event.target_id, target_id=event.source_id
-    )
-    is_delegation_reply = (
-        any(
+    normalized_perm = event.permission.upper().strip() if event.permission else None
+    is_plain_message = event.action == "MESSAGE" and normalized_perm in (None, "MESSAGE")
+
+    # 1. Narrow exemption: routine delegation reply along reverse DELEGATES_TO edge
+    if is_plain_message:
+        reverse_rels = graph.get_configured_relationships(
+            source_id=event.target_id, target_id=event.source_id
+        )
+        if any(
             r.get("relationship_type") in ("DELEGATES_TO", RelationshipType.DELEGATES_TO.value)
             for r in reverse_rels
-        )
-        and event.action == "MESSAGE"
-    )
-    if is_delegation_reply:
-        return False
+        ):
+            return False
 
-    # If there is no configured relationship, but target is explicitly in the baseline expected targets
-    # and has low sensitivity (e.g. notification service), baseline recognizes it as expected telemetry
-    has_rel = bool(graph.get_configured_relationships(source_id=event.source_id, target_id=event.target_id))
-    if not has_rel and baseline_service.has_profile(event.source_id):
-        if baseline_service.is_expected_target(event.source_id, event.target_id):
-            target_sensitivity = 0
-            if graph.has_node(event.target_id):
-                target_sensitivity = graph.get_node(event.target_id).get("sensitivity", 0)
-            if target_sensitivity < 50:
-                return False
+    # 2. Narrow exemption: explicit operational notification dispatch telemetry
+    if (
+        is_plain_message
+        and event.target_id == NOTIFICATION_ID
+        and isinstance(event.context, dict)
+        and event.context.get("workflow") in ("notification", "notification_dispatch")
+        and not graph.get_configured_relationships(
+            source_id=event.source_id, target_id=event.target_id
+        )
+        and baseline_service.has_profile(event.source_id)
+        and baseline_service.is_expected_target(event.source_id, event.target_id)
+    ):
+        return False
 
     return True
 
