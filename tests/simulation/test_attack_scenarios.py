@@ -582,8 +582,14 @@ class TestPersistenceAndAPIReadback:
         runner = ScenarioRunner(db_manager=test_db)
         res = runner.run("SCENARIO_1")
 
-        app = create_app(db_manager=test_db)
-        with TestClient(app) as client:
+        from app.api.security_config import ApiSecurityConfig
+
+        test_reader_key = "test-only-scenario-reader-01"
+        app = create_app(
+            db_manager=test_db,
+            security_config=ApiSecurityConfig(reader_keys=(test_reader_key,)),
+        )
+        with TestClient(app, headers={"X-API-Key": test_reader_key}) as client:
             # Query /api/v1/events
             evts_res = client.get("/api/v1/events")
             assert evts_res.status_code == 200

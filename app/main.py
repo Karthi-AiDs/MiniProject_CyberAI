@@ -10,6 +10,13 @@ from typing import AsyncGenerator
 from fastapi import APIRouter, FastAPI
 
 from app.api.errors import setup_exception_handlers
+from app.api.security import (
+    ApiSecurityMiddleware,
+    RequestBodySizeLimitMiddleware,
+    SlidingWindowRateLimiter,
+    require_reader,
+)
+from app.api.security_config import ApiSecurityConfig
 from app.api.routes import (
     analysis_router,
     audit_router,
@@ -26,6 +33,8 @@ from app.persistence.database import DatabaseManager
 def create_app(
     db_manager: DatabaseManager | None = None,
     persistence_config: PersistenceConfig | None = None,
+    security_config: ApiSecurityConfig | None = None,
+    rate_limiter: SlidingWindowRateLimiter | None = None,
 ) -> FastAPI:
     """Create and configure a CyberSentinel FastAPI application instance.
 
@@ -61,6 +70,12 @@ def create_app(
         ):
             app.state.db_manager.close()
 
+    sec_cfg = security_config or ApiSecurityConfig.from_env()
+    limiter = rate_limiter or SlidingWindowRateLimiter(
+        window_seconds=sec_cfg.rate_limit_window_seconds,
+        max_buckets=sec_cfg.max_rate_limiter_buckets,
+    )
+
     app = FastAPI(
         title="CyberSentinel API",
         description=(
@@ -70,20 +85,38 @@ def create_app(
         ),
         version="1.0.0",
         lifespan=lifespan,
+        docs_url="/docs" if sec_cfg.expose_docs else None,
+        redoc_url="/redoc" if sec_cfg.expose_docs else None,
+        openapi_url="/openapi.json" if sec_cfg.expose_docs else None,
     )
 
     # Initialize app state
     if db_manager is not None:
         app.state.db_manager = db_manager
+    app.state.security_config = sec_cfg
+    app.state.rate_limiter = limiter
 
     # Register custom exception handlers
     setup_exception_handlers(app)
 
-    # Health check route (mounted at /health)
+    # Middleware order: RequestBodySizeLimitMiddleware outermost (413), then ApiSecurityMiddleware (503/401/429)
+    app.add_middleware(
+        ApiSecurityMiddleware,
+        security_config=sec_cfg,
+        rate_limiter=limiter,
+    )
+    app.add_middleware(
+        RequestBodySizeLimitMiddleware,
+        security_config=sec_cfg,
+    )
+
+    # Health check route (mounted at /health; readiness-only)
     app.include_router(health_router)
 
-    # API v1 routes (mounted under /api/v1)
-    v1_router = APIRouter(prefix="/api/v1")
+    # API v1 routes (mounted under /api/v1; requires at least READER role)
+    from fastapi import Depends
+
+    v1_router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_reader)])
     v1_router.include_router(events_router)
     v1_router.include_router(signals_router)
     v1_router.include_router(incidents_router)

@@ -8,17 +8,27 @@ CyberSentinel provides a FastAPI REST API for querying simulation telemetry, det
 
 ## Running the Server
 
-Start the local API server with Uvicorn:
+Start the local API server with Uvicorn after configuring API keys (never commit real keys):
 
 ```bash
-# Standard local development
+# Set high-entropy local keys (>= 16 chars, distinct per role)
+export CYBERSENTINEL_READER_API_KEYS="<reader-api-key-placeholder>"
+export CYBERSENTINEL_OPERATOR_API_KEYS="<operator-api-key-placeholder>"
+# Optional in local dev only (disabled by default):
+# export CYBERSENTINEL_EXPOSE_DOCS=true
+
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
-### Interactive Documentation
-- **Swagger UI**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **ReDoc**: [http://localhost:8000/redoc](http://localhost:8000/redoc)
-- **OpenAPI Schema**: [http://localhost:8000/openapi.json](http://localhost:8000/openapi.json)
+### Authentication, RBAC & Abuse Controls (H07)
+- **Fail-Closed Auth**: All `/api/v1/*` routes require `X-API-Key` verified with constant-time `hmac.compare_digest`. If no keys are configured, `/api/v1/*` returns **HTTP 503** (`SecurityNotConfigured`). `/health` remains public and readiness-only.
+- **Role Matrix**:
+  - `reader` (`CYBERSENTINEL_READER_API_KEYS`): `GET /api/v1/*` only. Write attempts return **HTTP 403**.
+  - `operator` (`CYBERSENTINEL_OPERATOR_API_KEYS`): `GET /api/v1/*`, `POST /api/v1/events`, `POST /api/v1/events/batch`, and `PATCH /api/v1/incidents/{incident_id}/status` (audits `actor_id="api-key:operator"`).
+- **Key Rotation / Revocation**: Update `CYBERSENTINEL_READER_API_KEYS` / `CYBERSENTINEL_OPERATOR_API_KEYS` (comma-separated) and restart; removing a key revokes it immediately.
+- **Request Size & Batch Bounds**: Streaming ASGI middleware enforces actual received bytes (**64 KiB** single event, **256 KiB** batch, **HTTP 413** on excess). Batch requests are bounded to **1..100** items (**HTTP 422**).
+- **Rate Limiting**: Process-local, thread-safe sliding-window limiter (defaults: **60 req/min** read, **30 req/min** write, **15 req/min** invalid auth per client IP without trusting `X-Forwarded-For`), returning **HTTP 429** with `Retry-After`. *Multi-worker / reverse-proxy deployments require a shared store and trusted proxy configuration.*
+- **Interactive Docs**: `/docs`, `/redoc`, and `/openapi.json` are disabled by default (`CYBERSENTINEL_EXPOSE_DOCS=false`) and contain zero secrets when enabled.
 
 ---
 
@@ -153,8 +163,12 @@ python -m uvicorn app.main:app --reload --port 8000
 
 | Code | Error Type | Cause |
 |---|---|---|
-| `400` / `422` | `ValidationError` | Malformed body, missing required fields, or pagination bounds violated (`limit` not in 1..100) |
+| `400` / `422` | `ValidationError` | Malformed body, forbidden server-owned fields (`event_id`, `timestamp`, `status`), batch size outside `1..100`, or pagination bounds violated |
+| `401` | `Unauthorized` | Missing or invalid `X-API-Key` header |
+| `403` | `Forbidden` | Valid API key lacks required role (`operator` required for writes) |
 | `404` | `NotFound` | Requested resource ID or unsupported analysis kind does not exist |
 | `409` | `Conflict` | Storing a conflicting record with an already-existing unique ID |
+| `413` | `PayloadTooLarge` | Streamed request body exceeds byte limit (64 KiB single / 256 KiB batch) |
+| `429` | `RateLimitExceeded` | Sliding-window rate limit exceeded (includes `Retry-After` header) |
 | `500` | `InternalSerializationError` | Internal JSON serialization or model reconstruction failure |
-| `503` | `DatabaseUnavailable` | Database connection error or unavailable disk store |
+| `503` | `DatabaseUnavailable` / `SecurityNotConfigured` | Database unavailable, schema unready, or API keys not configured |

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.dependencies import get_incident_repo
 from app.api.schemas import IncidentStatusUpdate
+from app.api.security import AuthenticatedPrincipal, require_operator
 from app.common.enums import IncidentStatus, RiskLevel
 from app.incidents.models import CorrelatedIncident
 from app.models.incident import Incident
@@ -53,6 +54,7 @@ def get_incident(
 def update_incident_status(
     incident_id: str,
     update: IncidentStatusUpdate,
+    principal: AuthenticatedPrincipal = Depends(require_operator),
     repo: IncidentRepository = Depends(get_incident_repo),
 ) -> CorrelatedIncident | Incident:
     """Update an incident's lifecycle status and optional resolution."""
@@ -60,5 +62,5 @@ def update_incident_status(
         incident_id=incident_id,
         status=update.status,
         resolution=update.resolution,
-        actor_origin="api-unauthenticated",
+        actor_origin=principal.actor_origin,
     )

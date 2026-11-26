@@ -16,22 +16,39 @@ def test_health_endpoint(client: TestClient):
     assert data["schema_version"] == 1
 
 
-def test_openapi_documentation(client: TestClient):
-    """Verify OpenAPI JSON schema and Swagger UI documentation endpoints are accessible."""
-    openapi_res = client.get("/openapi.json")
-    assert openapi_res.status_code == 200
-    schema = openapi_res.json()
-    assert schema["info"]["title"] == "CyberSentinel API"
-    assert "paths" in schema
-    assert "/health" in schema["paths"]
-    assert "/api/v1/events" in schema["paths"]
-    assert "/api/v1/signals" in schema["paths"]
-    assert "/api/v1/incidents" in schema["paths"]
-    assert "/api/v1/containment" in schema["paths"]
-    assert "/api/v1/audit" in schema["paths"]
+def test_openapi_documentation(client: TestClient, tmp_path):
+    """Verify OpenAPI/docs are disabled by default and accessible when explicitly enabled."""
+    assert client.get("/openapi.json").status_code == 404
+    assert client.get("/docs").status_code == 404
 
-    docs_res = client.get("/docs")
-    assert docs_res.status_code == 200
+    from app.api.security_config import ApiSecurityConfig
+    from app.main import create_app
+    from app.persistence.config import PersistenceConfig
+    from app.persistence.database import DatabaseManager
+
+    docs_db = DatabaseManager(PersistenceConfig(db_path=str(tmp_path / "docs.db"), journal_mode="DELETE"))
+    app_with_docs = create_app(
+        db_manager=docs_db,
+        security_config=ApiSecurityConfig(
+            reader_keys=("test-only-reader-docs-0001",),
+            expose_docs=True,
+        ),
+    )
+    with TestClient(app_with_docs) as docs_client:
+        openapi_res = docs_client.get("/openapi.json")
+        assert openapi_res.status_code == 200
+        schema = openapi_res.json()
+        assert schema["info"]["title"] == "CyberSentinel API"
+        assert "paths" in schema
+        assert "/health" in schema["paths"]
+        assert "/api/v1/events" in schema["paths"]
+        assert "/api/v1/signals" in schema["paths"]
+        assert "/api/v1/incidents" in schema["paths"]
+        assert "/api/v1/containment" in schema["paths"]
+        assert "/api/v1/audit" in schema["paths"]
+
+        docs_res = docs_client.get("/docs")
+        assert docs_res.status_code == 200
 
 
 def test_health_schema_failure_returns_503(monkeypatch, client: TestClient):

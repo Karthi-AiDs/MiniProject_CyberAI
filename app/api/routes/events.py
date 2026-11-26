@@ -7,9 +7,10 @@ Storage-only: Ingestion stores events without automatically triggering live thre
 
 from datetime import datetime, timezone
 from uuid import uuid4
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Query, Request, status
 
 from app.api.dependencies import get_event_repo
+from app.api.security import AuthenticatedPrincipal, require_operator
 from app.common.enums import EventStatus
 from app.models.event import RuntimeEvent, RuntimeEventCreate
 from app.persistence.errors import RecordNotFoundError
@@ -39,6 +40,7 @@ def _to_server_owned_event(event_in: RuntimeEventCreate) -> RuntimeEvent:
 @router.post("", response_model=RuntimeEvent, status_code=status.HTTP_201_CREATED)
 def create_event(
     event_in: RuntimeEventCreate,
+    _principal: AuthenticatedPrincipal = Depends(require_operator),
     repo: EventRepository = Depends(get_event_repo),
 ) -> RuntimeEvent:
     """Ingest and persist a single untrusted runtime telemetry event (storage-only, PENDING)."""
@@ -47,13 +49,24 @@ def create_event(
 
 @router.post("/batch", response_model=list[RuntimeEvent], status_code=status.HTTP_201_CREATED)
 def create_events_batch(
-    events_in: list[RuntimeEventCreate],
+    request: Request,
+    events_in: list[RuntimeEventCreate] = Body(..., min_length=1, max_length=100),
+    _principal: AuthenticatedPrincipal = Depends(require_operator),
     repo: EventRepository = Depends(get_event_repo),
 ) -> list[RuntimeEvent]:
     """Ingest a batch of untrusted runtime events atomically in a single transaction.
 
-    All items are validated before persistence; any invalid item rejects the entire batch.
+    All items are validated before persistence; any invalid or oversized batch is rejected.
     """
+    sec_cfg = getattr(request.app.state, "security_config", None)
+    max_items = sec_cfg.max_batch_items if sec_cfg is not None else 100
+    if len(events_in) > max_items:
+        from fastapi import HTTPException
+
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Batch size exceeds maximum of {max_items} items.",
+        )
     events = [_to_server_owned_event(item) for item in events_in]
     return repo.save_batch(events)
 

@@ -14,7 +14,7 @@ CyberSentinel observes runtime interactions between autonomous agents, represent
 # Install dependencies
 pip install -r requirements.txt
 
-# Copy environment config
+# Copy environment config and set local API keys (CYBERSENTINEL_READER_API_KEYS / CYBERSENTINEL_OPERATOR_API_KEYS)
 cp .env.example .env
 
 # Run the API server

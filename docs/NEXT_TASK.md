@@ -1,6 +1,6 @@
 # NEXT TASK — Backend Hardening H07: API Authentication, Write Authorization, and Resource-Abuse Controls
 
-**Status:** READY FOR ANTIGRAVITY IMPLEMENTATION — H07 ONLY.  
+**Status:** COMPLETED (H07 verified locally and pushed for review).  
 **Repository:** `Karthi-AiDs/MiniProject_CyberAI`, branch `main`.  
 **Reviewed baseline:** `126cf232054b07f4ecc57110c6e91692b58cefcc` (H06 untrusted event ingestion boundary).  
 **Last Antigravity-reported verification:** 812 passing tests, 86 API+integration passes, mypy clear across 98 files, seven canonical scenarios, 27-case evaluation TP=13/TN=14/FP=0/FN=0. These are local reported results, NOT independently verified CI. Re-run after H07.  
@@ -82,3 +82,13 @@ Commit with suggested `fix(api): enforce authentication and ingestion abuse limi
 **Phase 17:** Streamlit frontend deferred pending H08 sign-off.
 
 **Antigravity handoff:** Implement **H07 ONLY**; use secure explicit configuration and isolated tests, push, report evidence and stop.
+
+### H07 Verification Record
+- **API tests (`tests/api/ -q`)**: 64 passed, 0 failed (1 Starlette deprecation warning)
+- **Integration tests (`tests/integration/ -q`)**: 33 passed, 0 failed
+- **Full pytest suite (`tests/ -q`)**: 823 passed, 0 failed, 0 skipped (1 Starlette `BlockingPortal` deprecation warning)
+- **Type check (`mypy app/ tests/evaluation/`)**: Success: no issues found in 100 source files
+- **Bytecode compile (`compileall -q app/ tests/`)**: Exit 0
+- **Scenario runner (`python -m app.simulation.runner --all --json-detail`)**: Exit 0
+- **Evaluation CLI (`python -m app.evaluation.cli --all --json`)**: Exit 0 (27 cases, TP=13, TN=14, FP=0, FN=0)
+- **Security limitations**: Rate limiting is process-local (multi-worker/distributed deployments require a shared store and trusted proxy config); `RuntimeEvent.source_id`/`target_id` remain unverified client telemetry assertions; not approved for public internet exposure without TLS/reverse-proxy hardening and H08 completion.

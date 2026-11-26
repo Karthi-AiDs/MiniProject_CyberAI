@@ -173,6 +173,6 @@ def test_patch_incident_status_appends_queryable_audit_record(
     assert records[0]["action"] == "INCIDENT_UPDATED"
     assert records[0]["entity_type"] == "incident"
     assert records[0]["entity_id"] == "inc-api-audit-1"
-    assert records[0]["actor_id"] == "api-unauthenticated"
+    assert records[0]["actor_id"] == "api-key:operator"
     assert records[0]["before"]["status"] == "OPEN"
     assert records[0]["after"]["status"] == "RESOLVED"
