@@ -1,6 +1,6 @@
 # NEXT TASK — Backend Hardening H02: Enforce Advisory-Only Containment at Every Boundary
 
-**Status:** READY FOR ANTIGRAVITY IMPLEMENTATION — H02 ONLY.  
+**Status:** COMPLETED (H02 verified locally and pushed for review).  
 **Repository:** `Karthi-AiDs/MiniProject_CyberAI`, `main`.  
 **Baseline:** `fd1ec85d0fbf5780fb41ed4cb418158a91607b15` — H01 detection failure hardening.  
 **Last reported verification:** 772 pytest passes, 46 focused detection tests, mypy clean across 97 files, 7 canonical scenario runs, 27-case evaluation with TP=13/TN=14/FP=0/FN=0 (reports from Antigravity; recheck locally).  
@@ -97,3 +97,12 @@ Add targeted tests in `tests/unit/test_containment.py`, relevant persistence rep
 - **H08:** SQLite concurrency and SQL-level containment constraints, dependency/Strix assessment, verified CI and backend tag.
 
 **Handoff:** Implement **H02 only**, push verified results, then return to ChatGPT for inspection. Maintain strictly local, synthetic, advisory-only operation.
+
+### H02 Verification Record
+- **Focused containment/API/persistence tests (`tests/unit/test_containment.py`, `tests/api/test_containment.py`, `tests/unit/test_persistence.py`)**: 58 passed, 0 failed (1 starlette deprecation warning)
+- **Full pytest suite (`tests/`)**: 778 passed, 0 failed, 0 skipped (1 starlette deprecation warning)
+- **Type check (`mypy app/ tests/evaluation/`)**: Success: no issues found in 97 source files
+- **Bytecode compile (`compileall -q app/ tests/`)**: Exit 0
+- **Scenario runner (`python -m app.simulation.runner --all --json-detail`)**: Exit 0
+- **Evaluation CLI (`python -m app.evaluation.cli --all --json`)**: Exit 0 (27 cases, TP=13, TN=14, FP=0, FN=0)
+- **Data migration / integrity note**: Existing valid stored `containment_plans` rows remain readable. Any historical or externally corrupted row with `is_executed != 0`/`false` or `requires_approval != 1`/`true` in either indexed columns or `raw_payload` now raises `DeserializationError` (HTTP 500 `InternalSerializationError`) instead of being silently sanitized. SQL-level `CHECK` constraints remain deferred to H08.

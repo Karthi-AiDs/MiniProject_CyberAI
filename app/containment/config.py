@@ -5,7 +5,8 @@ Defines validated configuration parameters for the Selective Containment
 Recommendation Engine (Phase 11).
 """
 
-from pydantic import BaseModel, Field, model_validator
+from typing import Any, Literal
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class ContainmentConfig(BaseModel):
@@ -30,7 +31,16 @@ class ContainmentConfig(BaseModel):
     min_risk_for_action: float = Field(default=30.0, ge=0.0, le=100.0)
     block_edge_risk_threshold: float = Field(default=60.0, ge=0.0, le=100.0)
     isolate_agent_risk_threshold: float = Field(default=80.0, ge=0.0, le=100.0)
-    require_approval: bool = True
+    require_approval: Literal[True] = True
+
+    @field_validator("require_approval", mode="before")
+    @classmethod
+    def _enforce_require_approval(cls, value: Any) -> Literal[True]:
+        if value is not True:
+            raise ValueError(
+                "ContainmentConfig.require_approval must strictly be True (advisory-only invariant)."
+            )
+        return True
 
     risk_reduction_weight: float = Field(default=0.45, ge=0.0, le=1.0)
     exposure_reduction_weight: float = Field(default=0.35, ge=0.0, le=1.0)

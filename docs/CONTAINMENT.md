@@ -16,7 +16,8 @@ The engine synthesizes evidence across the detection, authorization, propagation
 
 ### 1. Recommendation-Only Architecture
 - **Zero Destructive Actions:** The engine is **recommendation-only**. It never disables agents, never removes graph edges, never alters simulation parameters, and never executes destructive containment commands.
-- **Human-in-the-Loop:** Every generated `ContainmentPlan` explicitly enforces `is_executed = False` and `requires_approval = True`. Recommendations represent proposed actions requiring administrative authorization prior to simulated execution.
+- **Human-in-the-Loop (Boundary-Enforced Invariant — H02):** Every `ContainmentConfig` enforces `require_approval: Literal[True] = True`, and every `ContainmentPlan` enforces `is_executed: Literal[False] = False` and `requires_approval: Literal[True] = True` at construction, validation (`model_validate` / `model_validate_json`), and attribute assignment (`validate_assignment=True`), rejecting non-boolean coercions.
+- **Persistence & API Integrity:** `AnalysisResultRepository.save_containment_plan()` rejects any tampered/unsafe plan (including `model_construct` bypasses) before writing. Read paths (`get_containment_plan()`, `list_containment_plans()`) and FastAPI `GET /api/v1/containment` endpoints verify both indexed columns (`requires_approval=1`, `is_executed=0`) and `raw_payload` without silently sanitizing corrupted records, raising `DeserializationError` (HTTP 500 `InternalSerializationError`) on integrity violations.
 
 ### 2. Read-Only State Preservation
 - **Immutability:** Containment analysis produces independent, immutable output objects. It leaves unchanged:

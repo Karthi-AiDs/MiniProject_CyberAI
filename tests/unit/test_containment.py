@@ -530,3 +530,101 @@ class TestConvenienceAPIs:
     def test_generate_plan_alias(self, containment_engine):
         plan = containment_engine.generate_plan(source_id=CREDENTIAL_STORE_ID)
         assert plan.status == "NO_ACTION_REQUIRED"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 10. H02 Advisory-Only Invariant Hardening
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestAdvisoryContainmentInvariants:
+    """Negative security tests enforcing is_executed=False and requires_approval=True."""
+
+    def test_config_rejects_require_approval_false_and_coercions(self):
+        cfg = ContainmentConfig()
+        assert cfg.require_approval is True
+
+        for invalid_val in (False, 0, 1, "true", "false", None):
+            with pytest.raises(ValidationError):
+                ContainmentConfig(require_approval=invalid_val)  # type: ignore[arg-type]
+
+        with pytest.raises(ValidationError):
+            cfg.require_approval = False  # type: ignore[misc]
+
+    def test_plan_rejects_unsafe_construction_and_coercions(self):
+        plan = ContainmentPlan()
+        assert plan.requires_approval is True
+        assert plan.is_executed is False
+
+        for bad_approval in (False, 0, 1, "true", "false", None):
+            with pytest.raises(ValidationError):
+                ContainmentPlan(requires_approval=bad_approval)  # type: ignore[arg-type]
+
+        for bad_executed in (True, 1, 0, "false", "true", None):
+            with pytest.raises(ValidationError):
+                ContainmentPlan(is_executed=bad_executed)  # type: ignore[arg-type]
+
+    def test_plan_rejects_unsafe_assignment_and_deserialization(self):
+        plan = ContainmentPlan(plan_id="plan-mut-1", source_id=RESEARCH_ID)
+
+        with pytest.raises(ValidationError):
+            plan.requires_approval = False  # type: ignore[assignment]
+        with pytest.raises(ValidationError):
+            plan.is_executed = True  # type: ignore[assignment]
+
+        # Ensure values were not mutated on failed assignment
+        assert plan.requires_approval is True
+        assert plan.is_executed is False
+
+        # model_validate and model_validate_json must reject unsafe payloads
+        valid_dump = plan.model_dump()
+        valid_dump["is_executed"] = True
+        with pytest.raises(ValidationError):
+            ContainmentPlan.model_validate(valid_dump)
+
+        valid_dump["is_executed"] = False
+        valid_dump["requires_approval"] = False
+        with pytest.raises(ValidationError):
+            ContainmentPlan.model_validate(valid_dump)
+
+        unsafe_json = plan.model_dump_json().replace('"is_executed":false', '"is_executed":true')
+        with pytest.raises(ValidationError):
+            ContainmentPlan.model_validate_json(unsafe_json)
+
+        # Valid JSON round-trip succeeds
+        roundtrip = ContainmentPlan.model_validate_json(plan.model_dump_json())
+        assert roundtrip.is_executed is False
+        assert roundtrip.requires_approval is True
+
+    def test_all_engine_recommend_branches_enforce_advisory_flags(self, containment_engine):
+        # 1. Missing / insufficient source
+        insufficient = containment_engine.recommend(source_id=None)
+        assert insufficient.status == "INSUFFICIENT_EVIDENCE"
+        assert insufficient.is_executed is False
+        assert insufficient.requires_approval is True
+
+        # 2. Isolated source (0 outgoing edges)
+        isolated = containment_engine.recommend(source_id=CREDENTIAL_STORE_ID)
+        assert isolated.status == "NO_ACTION_REQUIRED"
+        assert isolated.is_executed is False
+        assert isolated.requires_approval is True
+
+        # 3. Low-risk / MONITOR branch
+        low_risk = containment_engine.recommend(source_id=PLANNER_ID)
+        assert low_risk.status == "NO_ACTION_REQUIRED"
+        assert low_risk.is_executed is False
+        assert low_risk.requires_approval is True
+
+        # 4. High-risk / active recommendation branch
+        high_sig = SecuritySignal(
+            signal_id="sig-h02-high",
+            rule_id="DET-001",
+            category=SignalCategory.UNAUTHORIZED_ACCESS,
+            severity=RiskLevel.CRITICAL,
+            score=95.0,
+            description="Critical threat",
+            evidence={"source_id": PLANNER_ID},
+        )
+        recommended = containment_engine.recommend(source_id=PLANNER_ID, signals=[high_sig])
+        assert recommended.status == "RECOMMENDED"
+        assert recommended.is_executed is False
+        assert recommended.requires_approval is True

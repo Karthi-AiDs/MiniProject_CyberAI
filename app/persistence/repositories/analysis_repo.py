@@ -18,7 +18,7 @@ from app.models.attack_path import AttackPath
 from app.models.blast_radius import BlastRadius
 from app.models.risk import RiskAssessment
 from app.persistence.database import DatabaseManager
-from app.persistence.errors import RecordConflictError
+from app.persistence.errors import DeserializationError, RecordConflictError
 from app.persistence.repositories.base import BaseRepository
 from app.propagation.models import PropagationResult
 from app.risk.models import RiskAssessmentResult
@@ -482,15 +482,30 @@ class AnalysisResultRepository(BaseRepository):
     # Phase 11: Containment Plans (Advisory Only)
     # ─────────────────────────────────────────────────────────────────────────
 
+    def _validate_and_deserialize_containment_row(
+        self, row: sqlite3.Row
+    ) -> ContainmentPlan:
+        """Deserialize a stored containment_plans row without concealing corruption."""
+        if row["requires_approval"] != 1 or row["is_executed"] != 0:
+            raise DeserializationError(
+                "Stored ContainmentPlan violates advisory-only invariant in indexed columns."
+            )
+        loaded = self._deserialize(ContainmentPlan, row["raw_payload"])
+        if loaded.is_executed is not False or loaded.requires_approval is not True:
+            raise DeserializationError(
+                "Stored ContainmentPlan violates advisory-only invariant in payload."
+            )
+        return loaded
+
     def _save_containment_plan_single(
         self, cursor: sqlite3.Cursor, plan: ContainmentPlan
     ) -> ContainmentPlan:
-        # Ensure strict advisory guarantees
-        if plan.is_executed:
+        # Ensure strict advisory guarantees (use identity checks to reject non-bool truthy/falsy tampering)
+        if plan.is_executed is not False:
             raise ValueError(
                 "Containment plans cannot be persisted as executed. CyberSentinel is recommendation-only."
             )
-        if not plan.requires_approval:
+        if plan.requires_approval is not True:
             raise ValueError(
                 "Containment plans must require approval. CyberSentinel is recommendation-only."
             )
@@ -504,18 +519,14 @@ class AnalysisResultRepository(BaseRepository):
         )
 
         cursor.execute(
-            "SELECT raw_payload FROM containment_plans WHERE plan_id = ?",
+            "SELECT requires_approval, is_executed, raw_payload FROM containment_plans WHERE plan_id = ?",
             (plan.plan_id,),
         )
         row = cursor.fetchone()
         if row:
             existing_payload = row["raw_payload"]
             if self._payloads_match(existing_payload, raw_payload):
-                loaded = self._deserialize(ContainmentPlan, existing_payload)
-                # Re-verify safety invariant upon loading
-                loaded.is_executed = False
-                loaded.requires_approval = True
-                return loaded
+                return self._validate_and_deserialize_containment_row(row)
             raise RecordConflictError(
                 f"ContainmentPlan with plan_id '{plan.plan_id}' already exists with conflicting data."
             )
@@ -541,10 +552,7 @@ class AnalysisResultRepository(BaseRepository):
                 raw_payload,
             ),
         )
-        loaded = self._deserialize(ContainmentPlan, raw_payload)
-        loaded.is_executed = False
-        loaded.requires_approval = True
-        return loaded
+        return self._deserialize(ContainmentPlan, raw_payload)
 
     def save_containment_plan(
         self, plan: ContainmentPlan, cursor: sqlite3.Cursor | None = None
@@ -561,21 +569,18 @@ class AnalysisResultRepository(BaseRepository):
             return self._save_containment_plan_single(cur, plan)
 
     def get_containment_plan(self, plan_id: str) -> ContainmentPlan | None:
-        """Retrieve a ContainmentPlan by plan_id. Enforces is_executed=False and requires_approval=True."""
+        """Retrieve a ContainmentPlan by plan_id. Rejects corrupted/unsafe stored rows."""
         with self.db.connection() as conn:
             cursor = conn.cursor()
             try:
                 cursor.execute(
-                    "SELECT raw_payload FROM containment_plans WHERE plan_id = ?",
+                    "SELECT requires_approval, is_executed, raw_payload FROM containment_plans WHERE plan_id = ?",
                     (plan_id,),
                 )
                 row = cursor.fetchone()
                 if not row:
                     return None
-                loaded = self._deserialize(ContainmentPlan, row["raw_payload"])
-                loaded.is_executed = False
-                loaded.requires_approval = True
-                return loaded
+                return self._validate_and_deserialize_containment_row(row)
             finally:
                 cursor.close()
 
@@ -585,7 +590,7 @@ class AnalysisResultRepository(BaseRepository):
         status: str | None = None,
         limit: int = 100,
     ) -> list[ContainmentPlan]:
-        """List containment plans matching filters. Enforces is_executed=False and requires_approval=True."""
+        """List containment plans matching filters. Rejects corrupted/unsafe stored rows."""
         conditions: list[str] = []
         params: list[object] = []
         if source_id:
@@ -596,7 +601,10 @@ class AnalysisResultRepository(BaseRepository):
             params.append(status)
 
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
-        query = f"SELECT raw_payload FROM containment_plans {where_clause} ORDER BY timestamp DESC LIMIT ?"
+        query = (
+            f"SELECT requires_approval, is_executed, raw_payload "
+            f"FROM containment_plans {where_clause} ORDER BY timestamp DESC LIMIT ?"
+        )
         params.append(max(1, limit))
 
         with self.db.connection() as conn:
@@ -604,12 +612,8 @@ class AnalysisResultRepository(BaseRepository):
             try:
                 cursor.execute(query, params)
                 rows = cursor.fetchall()
-                plans = []
-                for r in rows:
-                    plan = self._deserialize(ContainmentPlan, r["raw_payload"])
-                    plan.is_executed = False
-                    plan.requires_approval = True
-                    plans.append(plan)
-                return plans
+                return [
+                    self._validate_and_deserialize_containment_row(r) for r in rows
+                ]
             finally:
                 cursor.close()

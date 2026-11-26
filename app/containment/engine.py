@@ -117,6 +117,8 @@ class ContainmentEngine:
                 primary_action=ContainmentAction.MONITOR,
                 summary="Insufficient evidence to recommend active containment: no valid source entity could be identified.",
                 limitations=["No source entity identified from provided request or telemetry evidence."],
+                requires_approval=True,
+                is_executed=False,
             )
 
         # 2. Validate source in graph
@@ -499,7 +501,7 @@ class ContainmentEngine:
                 "Projected risk and exposure reductions are estimates under the simulated environment topology.",
                 "Requires human authorization prior to simulated execution."
             ],
-            requires_approval=self._config.require_approval,
+            requires_approval=True,
             is_executed=False,
         )
 
@@ -554,7 +556,7 @@ class ContainmentEngine:
                 "Assessed risk does not exceed threshold for disruptive containment.",
                 "Advisory recommendation only; no actions executed."
             ],
-            requires_approval=self._config.require_approval,
+            requires_approval=True,
             is_executed=False,
         )
 
@@ -593,7 +595,7 @@ class ContainmentEngine:
             disrupted_relationships=[],
             summary=f"Source entity '{source_id}' is topologically isolated with zero outbound edges. No containment action needed.",
             limitations=["Source entity has no outgoing paths to contain."],
-            requires_approval=self._config.require_approval,
+            requires_approval=True,
             is_executed=False,
         )
 

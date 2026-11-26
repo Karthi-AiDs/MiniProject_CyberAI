@@ -73,3 +73,42 @@ def test_no_containment_execution_endpoint_exists(client: TestClient):
 
     res2 = client.post("/api/v1/containment/execute")
     assert res2.status_code in (404, 405)
+
+
+def test_corrupted_stored_containment_plan_rejected_by_api(
+    client: TestClient, analysis_repo: AnalysisResultRepository
+):
+    """Corrupted DB containment rows must fail predictably (500) without leaking SQL or returning unsafe data."""
+    plan = ContainmentPlan(
+        plan_id="plan-api-corrupt",
+        source_id="agent-research",
+        requires_approval=True,
+        is_executed=False,
+    )
+    analysis_repo.save_containment_plan(plan)
+
+    # Tamper with raw_payload in SQLite to simulate historical/external corruption
+    import json
+
+    with analysis_repo.db.transaction() as cur:
+        cur.execute(
+            "SELECT raw_payload FROM containment_plans WHERE plan_id = ?",
+            ("plan-api-corrupt",),
+        )
+        payload = json.loads(cur.fetchone()["raw_payload"])
+        payload["is_executed"] = True
+        cur.execute(
+            "UPDATE containment_plans SET raw_payload = ? WHERE plan_id = ?",
+            (json.dumps(payload), "plan-api-corrupt"),
+        )
+
+    res_get = client.get("/api/v1/containment/plan-api-corrupt")
+    assert res_get.status_code == 500
+    body = res_get.json()
+    assert body["error"] == "InternalSerializationError"
+    assert "SELECT" not in body["detail"]
+    assert "Traceback" not in body["detail"]
+
+    res_list = client.get("/api/v1/containment")
+    assert res_list.status_code == 500
+    assert res_list.json()["error"] == "InternalSerializationError"

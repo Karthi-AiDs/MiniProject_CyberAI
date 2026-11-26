@@ -722,25 +722,77 @@ class TestCrossPhaseAnalysisPersistence:
         assert len(loaded.recommendations) == 1
         assert loaded.recommendations[0].action == ContainmentAction.BLOCK_EDGE
 
-        # Attempting to persist an executed plan must fail
-        executed_plan = ContainmentPlan(
+        # Attempting to persist an executed plan (constructed via model_construct bypass) must fail
+        executed_plan = ContainmentPlan.model_construct(
             plan_id="plan-executed-invalid",
             source_id="agent-research",
             is_executed=True,  # VIOLATION
+            requires_approval=True,
         )
         with pytest.raises(ValueError) as exc:
             repo.save_containment_plan(executed_plan)
         assert "recommendation-only" in str(exc.value).lower()
 
         # Attempting to persist a plan that does not require approval must fail
-        unapproved_plan = ContainmentPlan(
+        unapproved_plan = ContainmentPlan.model_construct(
             plan_id="plan-unapproved-invalid",
             source_id="agent-research",
             requires_approval=False,  # VIOLATION
+            is_executed=False,
         )
         with pytest.raises(ValueError) as exc2:
             repo.save_containment_plan(unapproved_plan)
         assert "approval" in str(exc2.value).lower() or "recommendation-only" in str(exc2.value).lower()
+
+    def test_containment_plan_corrupted_storage_raises_instead_of_sanitizing(self, temp_db: DatabaseManager):
+        """Corrupted raw_payload or indexed column mismatch must raise DeserializationError on readback."""
+        from app.persistence.errors import DeserializationError
+
+        repo = AnalysisResultRepository(temp_db)
+        plan = ContainmentPlan(
+            plan_id="plan-corrupt-read-1",
+            source_id="agent-research",
+            requires_approval=True,
+            is_executed=False,
+        )
+        repo.save_containment_plan(plan)
+
+        # Case 1: Corrupted raw_payload (is_executed: true)
+        import json
+
+        with temp_db.transaction() as cur:
+            cur.execute(
+                "SELECT raw_payload FROM containment_plans WHERE plan_id = ?",
+                ("plan-corrupt-read-1",),
+            )
+            payload = json.loads(cur.fetchone()["raw_payload"])
+            payload["is_executed"] = True
+            cur.execute(
+                "UPDATE containment_plans SET raw_payload = ? WHERE plan_id = ?",
+                (json.dumps(payload), "plan-corrupt-read-1"),
+            )
+
+        with pytest.raises(DeserializationError):
+            repo.get_containment_plan("plan-corrupt-read-1")
+        with pytest.raises(DeserializationError):
+            repo.list_containment_plans()
+
+        # Restore raw_payload, corrupt indexed column mismatch (is_executed = 1)
+        plan2 = ContainmentPlan(
+            plan_id="plan-corrupt-col-1",
+            source_id="agent-finance",
+            requires_approval=True,
+            is_executed=False,
+        )
+        repo.save_containment_plan(plan2)
+        with temp_db.transaction() as cur:
+            cur.execute(
+                "UPDATE containment_plans SET is_executed = 1 WHERE plan_id = ?",
+                ("plan-corrupt-col-1",),
+            )
+
+        with pytest.raises(DeserializationError):
+            repo.get_containment_plan("plan-corrupt-col-1")
 
 
 # =============================================================================

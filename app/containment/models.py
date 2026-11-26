@@ -7,8 +7,9 @@ Subclasses and enriches the existing ContainmentRecommendation domain contract.
 """
 
 from datetime import datetime, timezone
+from typing import Any, Literal
 from uuid import uuid4
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.common.enums import ContainmentAction
 from app.models.authorization import AuthorizationResult
@@ -89,7 +90,25 @@ class ContainmentPlan(BaseModel):
     summary: str = ""
     limitations: list[str] = Field(default_factory=list)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    requires_approval: bool = True
-    is_executed: bool = False
+    requires_approval: Literal[True] = True
+    is_executed: Literal[False] = False
 
-    model_config = {"from_attributes": True}
+    @field_validator("requires_approval", mode="before")
+    @classmethod
+    def _enforce_requires_approval(cls, value: Any) -> Literal[True]:
+        if value is not True:
+            raise ValueError(
+                "ContainmentPlan.requires_approval must strictly be True (advisory-only invariant)."
+            )
+        return True
+
+    @field_validator("is_executed", mode="before")
+    @classmethod
+    def _enforce_is_executed(cls, value: Any) -> Literal[False]:
+        if value is not False:
+            raise ValueError(
+                "ContainmentPlan.is_executed must strictly be False (advisory-only invariant)."
+            )
+        return False
+
+    model_config = {"from_attributes": True, "validate_assignment": True}
