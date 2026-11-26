@@ -13,7 +13,7 @@ def test_health_endpoint(client: TestClient):
     assert data["status"] == "healthy"
     assert data["service"] == "CyberSentinel"
     assert data["version"] == "1.0.0"
-    assert data["schema_version"] == 1
+    assert data["schema_version"] == 2
 
 
 def test_openapi_documentation(client: TestClient, tmp_path):

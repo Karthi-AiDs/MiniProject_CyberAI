@@ -1,0 +1,38 @@
+# CyberSentinel — Backend Hardening Acceptance Matrix (H01–H08)
+
+**Date:** 2026-11-27  
+**Environment:** Python `3.13.14`, pip `25.3` (`c:\Users\admin\venv`)  
+**Prototype Boundary:** Local, synthetic, advisory-only research framework (`is_executed=False`, `requires_approval=True`). Synthetic 27-case evaluation results (`TP=13, TN=14, FP=0, FN=0`) do **not** represent real-world production detection accuracy.
+
+---
+
+## 1. Hardening Control Matrix
+
+| Control | Scope | Code & Test Evidence | Observed Verification | Residual Risks / Limitations |
+|---|---|---|---|---|
+| **H01** | Fail-closed detection rule execution | `app/detection/engine.py`, `app/detection/errors.py`, `tests/unit/test_detection.py` | 46 detection tests passed (in full 831-test run) | Custom third-party rules with external side effects require engine reset on failure |
+| **H02** | Advisory-only containment invariants | `app/containment/config.py`, `app/containment/models.py`, `app/containment/engine.py`, `app/persistence/repositories/analysis_repo.py` | Enforced at config, model (`Literal`, `validate_assignment`), repo, and API boundaries | Python in-memory `model_construct` / `__dict__` tampering is caught at persistence/DB boundaries |
+| **H03** | Multi-source threat analysis & isolation | `app/simulation/analysis.py`, `app/simulation/runner.py`, `app/evaluation/evaluator.py`, `tests/integration/test_multi_source_analysis.py` | Multi-source isolation, mismatched `source_id`/`event_id` quarantine, and atomic rollback tested | Shared-target correlation within time window remains governed by `IncidentConfig.enable_shared_target` |
+| **H04** | Integrated authorization selection | `app/simulation/runner.py`, `app/evaluation/evaluator.py`, `tests/integration/test_authorization_selection.py` | Caller `context`, spoofed names, and public flags cannot bypass `AuthorizationService` | Telemetry-only exemptions remain scoped to non-agent hops, enabled reverse `DELEGATES_TO`, and canonical harness notifications |
+| **H05** | Atomic incident lifecycle audit | `app/persistence/repositories/incident_repo.py`, `audit_repo.py`, `tests/unit/test_persistence.py`, `tests/api/test_incidents.py` | Single-transaction incident `UPDATE` + `INCIDENT_UPDATED` audit insert; rollback on failure | No cryptographic hash-chaining / tamper-evident log signatures |
+| **H06** | Untrusted API ingestion vs. trusted replay | `app/models/event.py`, `app/api/routes/events.py`, `tests/api/test_events.py` | `RuntimeEventCreate` (`extra="forbid"`) rejects caller ID/timestamp/status (422); server assigns UUID, UTC, `PENDING` | `source_id`/`target_id` in public `POST` remain unverified client telemetry assertions |
+| **H07** | API auth, RBAC, body/batch/rate limits | `app/api/security_config.py`, `app/api/security.py`, `app/main.py`, `tests/api/test_security.py` | Fail-closed 503 when unconfigured; 401/403 RBAC; per-credential non-secret audit IDs; streamed 413; 429 + `Retry-After` | Process-local rate limiter (not distributed across workers/hosts); `X-Forwarded-For` ignored; not internet-ready without TLS/reverse proxy |
+| **H08** | SQLite V2 CHECK constraints & concurrency | `app/persistence/schema.py`, `app/persistence/database.py`, `tests/unit/test_persistence_h08.py` | Schema V2 `CHECK` on columns + `json_valid`/`json_extract`; fail-closed V1→V2 migration; `RLock` + `BEGIN IMMEDIATE` | Single-node SQLite concurrency only; multi-process deployment requires external RDBMS |
+
+---
+
+## 2. Observed Verification Commands & Outcomes
+
+| Check | Command | Observed Result |
+|---|---|---|
+| **Focused H08 Persistence & Containment** | `python -m pytest tests/unit/test_persistence_h08.py tests/unit/test_persistence.py tests/api/test_containment.py -q` | **44 passed**, 0 failed (1 Starlette deprecation warning) |
+| **Full Test Suite** | `python -m pytest tests/ -q` | **831 passed**, 0 failed, 0 skipped (1 Starlette deprecation warning) |
+| **Static Type Check** | `python -m mypy app/ tests/evaluation/` | **Success: no issues found in 100 source files** |
+| **Bytecode Compilation** | `python -m compileall -q app/ tests/` | **Exit 0** |
+| **Canonical Scenarios (7)** | `python -m app.simulation.runner --all --json-detail` | **Exit 0** |
+| **Evaluation Corpus (27 cases)** | `python -m app.evaluation.cli --all --json` | **Exit 0** (`TP=13, TN=14, FP=0, FN=0` for Combined & Rules-Only; synthetic only) |
+| **Dependency Integrity** | `python -m pip check` | **Exit 0** (`No broken requirements found.`) |
+| **Unsafe Pattern Scan** | `Select-String` over `app/**/*.py` for `eval(`, `exec(`, `pickle`, `subprocess`, `shell=True` | **0 matches** |
+| **Vulnerability Scanner (`pip-audit`)** | `python -m pip_audit --version` | **NOT RUN** (`No module named pip_audit` in local venv; CVE lookup unavailable offline) |
+| **Controlled Strix Assessment** | N/A | **NOT RUN** (tool not available in this environment) |
+| **GitHub Actions CI** | `gh --version` | **CI NOT VERIFIED** (`gh` CLI not installed; `.github/workflows/ci.yml` checks executed locally above) |

@@ -8,6 +8,7 @@ foreign-key enforcement, and idempotent schema initialization.
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Generator
 
 from app.persistence.config import PersistenceConfig
@@ -28,6 +29,9 @@ class DatabaseManager:
         self.config = config or PersistenceConfig()
         self._memory_conn: sqlite3.Connection | None = None
         self._closed: bool = False
+        # Reentrant lock serializing shared in-memory connections/transactions across threads
+        self._tx_lock = threading.RLock()
+        self._init_lock = threading.RLock()
 
         if not self.config.is_memory:
             # Ensure parent directory exists for file databases
@@ -104,17 +108,22 @@ class DatabaseManager:
         """Context manager yielding a configured connection.
 
         Automatically closes ephemeral file connections on exit.
-        Preserves dedicated in-memory connections.
+        Serializes access to shared in-memory connections via self._tx_lock.
         """
+        if self.config.is_memory:
+            with self._tx_lock:
+                conn = self.get_connection()
+                yield conn
+            return
+
         conn = self.get_connection()
         try:
             yield conn
         finally:
-            if not self.config.is_memory:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     @contextmanager
     def transaction(
@@ -122,7 +131,9 @@ class DatabaseManager:
     ) -> Generator[sqlite3.Cursor, None, None]:
         """Context manager for executing operations within an atomic transaction.
 
-        Commits on normal exit; rolls back on unhandled exceptions.
+        Uses BEGIN IMMEDIATE to serialize concurrent writers cleanly and avoid
+        mid-transaction lock-upgrade failures. Commits on normal exit; rolls back
+        on unhandled exceptions.
         """
         if conn is not None:
             cursor = conn.cursor()
@@ -134,10 +145,24 @@ class DatabaseManager:
                 raise
             finally:
                 cursor.close()
+        elif self.config.is_memory:
+            with self._tx_lock:
+                active_conn = self.get_connection()
+                cursor = active_conn.cursor()
+                try:
+                    active_conn.execute("BEGIN IMMEDIATE")
+                    yield cursor
+                    active_conn.commit()
+                except Exception:
+                    active_conn.rollback()
+                    raise
+                finally:
+                    cursor.close()
         else:
             with self.connection() as active_conn:
                 cursor = active_conn.cursor()
                 try:
+                    active_conn.execute("BEGIN IMMEDIATE")
                     yield cursor
                     active_conn.commit()
                 except Exception:
@@ -152,13 +177,14 @@ class DatabaseManager:
         Returns:
             The current active schema version.
         """
-        try:
-            with self.connection() as conn:
-                return apply_migrations(conn)
-        except Exception as exc:
-            raise DatabaseInitializationError(
-                f"Failed to initialize database schema: {exc}"
-            ) from exc
+        with self._init_lock:
+            try:
+                with self.connection() as conn:
+                    return apply_migrations(conn)
+            except Exception as exc:
+                raise DatabaseInitializationError(
+                    f"Failed to initialize database schema: {exc}"
+                ) from exc
 
     def get_schema_version(self) -> int:
         """Retrieve the current schema version from the database."""

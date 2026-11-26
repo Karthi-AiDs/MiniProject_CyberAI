@@ -1,6 +1,6 @@
 # NEXT TASK — Backend Hardening H08: SQLite Safety, Concurrency, Dependency Review and Verifiable CI
 
-**Status:** READY FOR ANTIGRAVITY — H08 IMPLEMENTATION ONLY; BACKEND RELEASE/TAG REQUIRES CHATGPT REVIEW.  
+**Status:** COMPLETED (H08 verified locally and pushed for review; backend freeze/tag awaits ChatGPT review).  
 **Repository:** `Karthi-AiDs/MiniProject_CyberAI`, branch `main`.  
 **Baseline:** `42511e569265ec5b3b00be52eded76e11d011718` (accepted H07 final source correction).  
 **Evidence baseline:** prior H07 implementation reported 823 passing tests / mypy clean across 100 files / seven canonical scenarios / synthetic evaluation TP=13, TN=14, FP=0, FN=0. These numbers **predate the final H07 correction**, and no independently confirmed green GitHub Actions run has been observed. Never reuse them as fresh H08 verification.  
@@ -77,3 +77,14 @@ Produce `docs/BACKEND_ACCEPTANCE.md` with a structured acceptance matrix: contro
 - H08 source commit is ready for ChatGPT review; **Phase 17 remains blocked** until separate backend freeze approval.
 
 **Antigravity handoff:** Implement **H08 ONLY**; inspect existing CI and dependency files, run true checks, push and STOP for review.
+
+### H08 Verification Record
+- **Environment**: Python `3.13.14`, pip `25.3`
+- **Focused H08 persistence & containment tests**: 44 passed, 0 failed (1 Starlette deprecation warning)
+- **Full pytest suite (`tests/ -q`)**: 831 passed, 0 failed, 0 skipped (1 Starlette `BlockingPortal` deprecation warning)
+- **Type check (`mypy app/ tests/evaluation/`)**: Success: no issues found in 100 source files
+- **Bytecode compile (`compileall -q app/ tests/`)**: Exit 0
+- **Scenario runner (`python -m app.simulation.runner --all --json-detail`)**: Exit 0
+- **Evaluation CLI (`python -m app.evaluation.cli --all --json`)**: Exit 0 (27 synthetic cases: TP=13, TN=14, FP=0, FN=0)
+- **`pip check`**: Exit 0 (`No broken requirements found.`)
+- **`pip-audit` / Strix / GitHub Actions**: `pip-audit` NOT RUN (`No module named pip_audit`); Strix NOT RUN; GitHub Actions `CI NOT VERIFIED` (`gh` CLI unavailable). See `docs/BACKEND_ACCEPTANCE.md`.

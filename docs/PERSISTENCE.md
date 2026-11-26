@@ -14,10 +14,11 @@ CyberSentinel is a controlled simulation and research prototype. The persistence
    - The persistence layer saves and retrieves analytical outputs; it **never recalculates** threat scores, propagation paths, blast radii, or incident groupings.
    - Persistence operations do not trigger detection rules, policy evaluations, or containment execution.
 
-2. **Strict Recommendation-Only Invariant**:
+2. **Strict Recommendation-Only Invariant (H02 & H08 Schema V2)**:
    - Persisting containment data represents advisory measures only.
-   - Any attempt to save a containment plan with `is_executed = True` is rejected with a `ValueError`.
-   - Reconstructed containment plans always enforce `is_executed = False` and `requires_approval = True`.
+   - Any attempt to save a containment plan with `is_executed = True` or `requires_approval = False` is rejected at Pydantic, repository, and **SQLite Schema V2 `CHECK` constraint** levels (`requires_approval = 1`, `is_executed = 0`, `json_valid(raw_payload) = 1`, and `json_extract` parity).
+   - V1→V2 migration validates all existing `containment_plans` rows inside `BEGIN IMMEDIATE` and **fails closed** (`DatabaseInitializationError`) without modifying or deleting unsafe historical evidence.
+   - `DatabaseManager` serializes shared `:memory:` connections/transactions via `threading.RLock` and uses `BEGIN IMMEDIATE` for write transactions. Multi-process/distributed deployments require an external RDBMS.
 
 3. **Deterministic Serialization & Reconstruction**:
    - Domain objects are serialized using Pydantic's `model_dump(mode="json")` and sorted JSON formatting.

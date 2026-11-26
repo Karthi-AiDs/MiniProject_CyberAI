@@ -87,10 +87,11 @@ def test_corrupted_stored_containment_plan_rejected_by_api(
     )
     analysis_repo.save_containment_plan(plan)
 
-    # Tamper with raw_payload in SQLite to simulate historical/external corruption
+    # Tamper with raw_payload in SQLite (bypassing V2 CHECK via PRAGMA) to test readback defense-in-depth
     import json
 
     with analysis_repo.db.transaction() as cur:
+        cur.execute("PRAGMA ignore_check_constraints = ON;")
         cur.execute(
             "SELECT raw_payload FROM containment_plans WHERE plan_id = ?",
             ("plan-api-corrupt",),
@@ -101,6 +102,7 @@ def test_corrupted_stored_containment_plan_rejected_by_api(
             "UPDATE containment_plans SET raw_payload = ? WHERE plan_id = ?",
             (json.dumps(payload), "plan-api-corrupt"),
         )
+        cur.execute("PRAGMA ignore_check_constraints = OFF;")
 
     res_get = client.get("/api/v1/containment/plan-api-corrupt")
     assert res_get.status_code == 500

@@ -6,9 +6,10 @@ for storing telemetry, detection signals, incidents, and cross-phase analysis re
 """
 
 from datetime import datetime, timezone
+import json
 import sqlite3
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 SCHEMA_V1_STATEMENTS = [
     # Schema version tracking
@@ -191,7 +192,7 @@ SCHEMA_V1_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_blast_score ON blast_radius_results(score);",
     "CREATE INDEX IF NOT EXISTS idx_blast_timestamp ON blast_radius_results(timestamp);",
 
-    # Containment Plans (Phase 11)
+    # Containment Plans (Phase 11 / V2 SQL-level advisory-only CHECK constraints)
     """
     CREATE TABLE IF NOT EXISTS containment_plans (
         plan_id TEXT PRIMARY KEY,
@@ -200,10 +201,14 @@ SCHEMA_V1_STATEMENTS = [
         primary_action TEXT,
         total_recommendations INTEGER NOT NULL,
         projected_risk_reduction REAL NOT NULL,
-        requires_approval INTEGER NOT NULL DEFAULT 1,
-        is_executed INTEGER NOT NULL DEFAULT 0,
+        requires_approval INTEGER NOT NULL DEFAULT 1 CHECK (requires_approval = 1),
+        is_executed INTEGER NOT NULL DEFAULT 0 CHECK (is_executed = 0),
         timestamp TEXT NOT NULL,
-        raw_payload TEXT NOT NULL
+        raw_payload TEXT NOT NULL CHECK (
+            json_valid(raw_payload) = 1
+            AND json_extract(raw_payload, '$.requires_approval') = 1
+            AND json_extract(raw_payload, '$.is_executed') = 0
+        )
     );
     """,
     "CREATE INDEX IF NOT EXISTS idx_containment_source ON containment_plans(source_id);",
@@ -251,6 +256,123 @@ def get_current_schema_version(conn: sqlite3.Connection) -> int:
         cursor.close()
 
 
+def _validate_existing_v1_containment_rows(cursor: sqlite3.Cursor) -> None:
+    """Fail closed if any existing V1 containment_plans row violates advisory-only invariants."""
+    cursor.execute(
+        "SELECT plan_id, requires_approval, is_executed, raw_payload FROM containment_plans"
+    )
+    for row in cursor.fetchall():
+        plan_id = row[0]
+        req_app = row[1]
+        is_exec = row[2]
+        raw_payload = row[3]
+
+        if req_app != 1 or is_exec != 0:
+            raise ValueError(
+                f"Cannot migrate V1 database to V2: containment_plans row '{plan_id}' "
+                "violates advisory-only column invariant (requires_approval=1, is_executed=0)."
+            )
+        try:
+            data = json.loads(raw_payload)
+        except Exception as exc:
+            raise ValueError(
+                f"Cannot migrate V1 database to V2: containment_plans row '{plan_id}' has invalid JSON payload."
+            ) from exc
+
+        if (
+            not isinstance(data, dict)
+            or data.get("requires_approval") is not True
+            or data.get("is_executed") is not False
+        ):
+            raise ValueError(
+                f"Cannot migrate V1 database to V2: containment_plans row '{plan_id}' "
+                "violates advisory-only payload invariant."
+            )
+
+
+def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
+    """Rebuild containment_plans with SQLite CHECK constraints, preserving valid V1 data."""
+    cursor = conn.cursor()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        # Re-check version inside BEGIN IMMEDIATE to serialize concurrent initializers
+        cursor.execute("SELECT MAX(version) FROM schema_version")
+        row = cursor.fetchone()
+        if row and row[0] is not None and int(row[0]) >= 2:
+            conn.rollback()
+            return
+
+        _validate_existing_v1_containment_rows(cursor)
+
+        cursor.execute(
+            """
+            CREATE TABLE containment_plans_v2 (
+                plan_id TEXT PRIMARY KEY,
+                source_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                primary_action TEXT,
+                total_recommendations INTEGER NOT NULL,
+                projected_risk_reduction REAL NOT NULL,
+                requires_approval INTEGER NOT NULL DEFAULT 1 CHECK (requires_approval = 1),
+                is_executed INTEGER NOT NULL DEFAULT 0 CHECK (is_executed = 0),
+                timestamp TEXT NOT NULL,
+                raw_payload TEXT NOT NULL CHECK (
+                    json_valid(raw_payload) = 1
+                    AND json_extract(raw_payload, '$.requires_approval') = 1
+                    AND json_extract(raw_payload, '$.is_executed') = 0
+                )
+            );
+            """
+        )
+        cursor.execute(
+            """
+            INSERT INTO containment_plans_v2 (
+                plan_id, source_id, status, primary_action,
+                total_recommendations, projected_risk_reduction,
+                requires_approval, is_executed, timestamp, raw_payload
+            )
+            SELECT
+                plan_id, source_id, status, primary_action,
+                total_recommendations, projected_risk_reduction,
+                requires_approval, is_executed, timestamp, raw_payload
+            FROM containment_plans;
+            """
+        )
+        cursor.execute("DROP TABLE containment_plans;")
+        cursor.execute("ALTER TABLE containment_plans_v2 RENAME TO containment_plans;")
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_containment_source ON containment_plans(source_id);"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_containment_status ON containment_plans(status);"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_containment_timestamp ON containment_plans(timestamp);"
+        )
+
+        cursor.execute("PRAGMA foreign_key_check;")
+        fk_errors = cursor.fetchall()
+        if fk_errors:
+            raise ValueError(f"Foreign key integrity check failed after V2 migration: {len(fk_errors)} issue(s).")
+
+        cursor.execute("PRAGMA integrity_check;")
+        ic_row = cursor.fetchone()
+        if not ic_row or ic_row[0] != "ok":
+            raise ValueError(f"SQLite integrity_check failed after V2 migration: {ic_row}.")
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cursor.execute(
+            "INSERT OR IGNORE INTO schema_version (version, applied_at, description) VALUES (?, ?, ?)",
+            (2, now_iso, "Enforce SQLite CHECK constraints on containment_plans (H08)"),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations idempotently.
 
@@ -262,21 +384,33 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
     if current_ver < 1:
         cursor = conn.cursor()
         try:
-            for statement in SCHEMA_V1_STATEMENTS:
-                cursor.execute(statement)
+            conn.execute("BEGIN IMMEDIATE")
+            if get_current_schema_version(conn) < 1:
+                for statement in SCHEMA_V1_STATEMENTS:
+                    cursor.execute(statement)
 
-            now_iso = datetime.now(timezone.utc).isoformat()
-            cursor.execute(
-                "INSERT OR IGNORE INTO schema_version (version, applied_at, description) VALUES (?, ?, ?)",
-                (1, now_iso, "Initial CyberSentinel schema (Phases 1-13)"),
-            )
-            conn.commit()
-            current_ver = 1
+                now_iso = datetime.now(timezone.utc).isoformat()
+                cursor.execute(
+                    "INSERT OR IGNORE INTO schema_version (version, applied_at, description) VALUES (?, ?, ?)",
+                    (1, now_iso, "Initial CyberSentinel schema (Phases 1-13)"),
+                )
+                cursor.execute(
+                    "INSERT OR IGNORE INTO schema_version (version, applied_at, description) VALUES (?, ?, ?)",
+                    (2, now_iso, "Enforce SQLite CHECK constraints on containment_plans (H08)"),
+                )
+                conn.commit()
+            else:
+                conn.rollback()
+            current_ver = get_current_schema_version(conn)
         except Exception:
             conn.rollback()
             raise
         finally:
             cursor.close()
+
+    if current_ver < 2:
+        _migrate_v1_to_v2(conn)
+        current_ver = get_current_schema_version(conn)
 
     return current_ver
 

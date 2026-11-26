@@ -93,26 +93,26 @@ class TestDatabaseLifecycleAndSchema:
 
         # Initial creation
         db1 = DatabaseManager(config)
-        assert db1.get_schema_version() == 1
+        assert db1.get_schema_version() == 2
         db1.close()
         assert db1.is_closed
 
         # Reopen existing database
         db2 = DatabaseManager(config)
-        assert db2.get_schema_version() == 1
+        assert db2.get_schema_version() == 2
         with db2.connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM schema_version")
             row = cursor.fetchone()
-            assert row[0] == 1  # Only one migration row recorded
+            assert row[0] == 2  # V1 and V2 migration rows recorded once each
         db2.close()
 
     def test_repeated_initialization_is_idempotent(self, temp_db: DatabaseManager):
         """Running initialize_schema multiple times must succeed without error or duplicate versions."""
         ver1 = temp_db.initialize_schema()
         ver2 = temp_db.initialize_schema()
-        assert ver1 == 1
-        assert ver2 == 1
+        assert ver1 == 2
+        assert ver2 == 2
         with temp_db.connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM schema_version WHERE version = 1")
@@ -121,7 +121,7 @@ class TestDatabaseLifecycleAndSchema:
     def test_in_memory_database_behavior(self, memory_db: DatabaseManager):
         """In-memory database retains tables and data across repository operations."""
         assert memory_db.config.is_memory
-        assert memory_db.get_schema_version() == 1
+        assert memory_db.get_schema_version() == 2
 
         repo = EventRepository(memory_db)
         event = RuntimeEvent(
@@ -930,10 +930,11 @@ class TestCrossPhaseAnalysisPersistence:
         )
         repo.save_containment_plan(plan)
 
-        # Case 1: Corrupted raw_payload (is_executed: true)
+        # Case 1: Corrupted raw_payload (is_executed: true) — bypass V2 CHECK via PRAGMA for readback test
         import json
 
         with temp_db.transaction() as cur:
+            cur.execute("PRAGMA ignore_check_constraints = ON;")
             cur.execute(
                 "SELECT raw_payload FROM containment_plans WHERE plan_id = ?",
                 ("plan-corrupt-read-1",),
@@ -944,6 +945,7 @@ class TestCrossPhaseAnalysisPersistence:
                 "UPDATE containment_plans SET raw_payload = ? WHERE plan_id = ?",
                 (json.dumps(payload), "plan-corrupt-read-1"),
             )
+            cur.execute("PRAGMA ignore_check_constraints = OFF;")
 
         with pytest.raises(DeserializationError):
             repo.get_containment_plan("plan-corrupt-read-1")
@@ -959,10 +961,12 @@ class TestCrossPhaseAnalysisPersistence:
         )
         repo.save_containment_plan(plan2)
         with temp_db.transaction() as cur:
+            cur.execute("PRAGMA ignore_check_constraints = ON;")
             cur.execute(
                 "UPDATE containment_plans SET is_executed = 1 WHERE plan_id = ?",
                 ("plan-corrupt-col-1",),
             )
+            cur.execute("PRAGMA ignore_check_constraints = OFF;")
 
         with pytest.raises(DeserializationError):
             repo.get_containment_plan("plan-corrupt-col-1")
