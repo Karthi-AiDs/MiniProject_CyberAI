@@ -21,46 +21,58 @@ class AuditRepository(BaseRepository):
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
 
-    def save(self, record: AuditRecord) -> AuditRecord:
-        """Append an AuditRecord idempotently.
-
-        Strict append-only guarantee: cannot be updated or deleted.
-        """
+    def _save_single(self, cursor: sqlite3.Cursor, record: AuditRecord) -> AuditRecord:
+        """Append a single AuditRecord using an existing transaction cursor."""
         raw_payload = self._serialize(record)
         iso_timestamp = self._to_iso(record.timestamp)
 
-        with self.db.transaction() as cursor:
-            cursor.execute(
-                "SELECT raw_payload FROM audit_records WHERE audit_id = ?",
-                (record.audit_id,),
+        cursor.execute(
+            "SELECT raw_payload FROM audit_records WHERE audit_id = ?",
+            (record.audit_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            existing_payload = row["raw_payload"]
+            if self._payloads_match(existing_payload, raw_payload):
+                return self._deserialize(AuditRecord, existing_payload)
+            raise RecordConflictError(
+                f"AuditRecord with audit_id '{record.audit_id}' already exists with conflicting data."
             )
-            row = cursor.fetchone()
-            if row:
-                existing_payload = row["raw_payload"]
-                if self._payloads_match(existing_payload, raw_payload):
-                    return self._deserialize(AuditRecord, existing_payload)
-                raise RecordConflictError(
-                    f"AuditRecord with audit_id '{record.audit_id}' already exists with conflicting data."
-                )
 
-            cursor.execute(
-                """
-                INSERT INTO audit_records (
-                    audit_id, timestamp, actor_id, action,
-                    entity_type, entity_id, raw_payload
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    record.audit_id,
-                    iso_timestamp,
-                    record.actor_id,
-                    record.action.value,
-                    record.entity_type,
-                    record.entity_id,
-                    raw_payload,
-                ),
-            )
+        cursor.execute(
+            """
+            INSERT INTO audit_records (
+                audit_id, timestamp, actor_id, action,
+                entity_type, entity_id, raw_payload
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.audit_id,
+                iso_timestamp,
+                record.actor_id,
+                record.action.value,
+                record.entity_type,
+                record.entity_id,
+                raw_payload,
+            ),
+        )
         return self._deserialize(AuditRecord, raw_payload)
+
+    def save(
+        self,
+        record: AuditRecord,
+        cursor: sqlite3.Cursor | None = None,
+    ) -> AuditRecord:
+        """Append an AuditRecord idempotently.
+
+        Strict append-only guarantee: cannot be updated or deleted.
+        When cursor is provided, participates in the caller's transaction without
+        opening a new connection or committing independently.
+        """
+        if cursor is not None:
+            return self._save_single(cursor, record)
+        with self.db.transaction() as cur:
+            return self._save_single(cur, record)
 
     def get_by_id(self, audit_id: str) -> AuditRecord | None:
         """Retrieve an audit record by ID."""

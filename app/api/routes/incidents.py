@@ -60,4 +60,5 @@ def update_incident_status(
         incident_id=incident_id,
         status=update.status,
         resolution=update.resolution,
+        actor_origin="api-unauthenticated",
     )

@@ -10,11 +10,13 @@ import json
 import sqlite3
 from typing import cast
 
-from app.common.enums import IncidentStatus, RiskLevel
+from app.common.enums import AuditAction, IncidentStatus, RiskLevel
 from app.incidents.models import CorrelatedIncident
+from app.models.audit import AuditRecord
 from app.models.incident import Incident
 from app.persistence.database import DatabaseManager
 from app.persistence.errors import RecordConflictError, RecordNotFoundError
+from app.persistence.repositories.audit_repo import AuditRepository
 from app.persistence.repositories.base import BaseRepository
 
 
@@ -201,8 +203,14 @@ class IncidentRepository(BaseRepository):
         incident_id: str,
         status: IncidentStatus,
         resolution: str | None = None,
+        *,
+        actor_origin: str = "system:incident-repository",
+        audit_metadata: dict[str, str] | None = None,
     ) -> Incident | CorrelatedIncident:
-        """Update an existing incident's lifecycle status and resolution.
+        """Update an existing incident's lifecycle status and resolution atomically with audit.
+
+        No-op updates (unchanged status and unchanged resolution) return the existing
+        incident without mutating updated_at or appending a misleading audit record.
 
         Raises:
             RecordNotFoundError: If the incident does not exist.
@@ -219,10 +227,32 @@ class IncidentRepository(BaseRepository):
                 )
 
             current_obj = self._deserialize_incident(row["raw_payload"])
+            effective_resolution = (
+                resolution if resolution is not None else current_obj.resolution
+            )
+
+            # Explicit no-op idempotence: do not mutate updated_at or emit fake transition audit
+            if (
+                current_obj.status == status
+                and effective_resolution == current_obj.resolution
+            ):
+                return current_obj
+
             now_dt = datetime.now(timezone.utc)
             now_iso = self._to_iso(now_dt)
 
-            # Update model dictionary and reserialize
+            before_state = {
+                "status": current_obj.status.value,
+                "resolution": current_obj.resolution,
+                "updated_at": self._to_iso(current_obj.updated_at),
+            }
+            after_state = {
+                "status": status.value,
+                "resolution": effective_resolution,
+                "updated_at": now_iso,
+            }
+
+            # Update model dictionary and reserialize + validate before writing
             data = json.loads(row["raw_payload"])
             data["status"] = status.value
             if resolution is not None:
@@ -230,6 +260,7 @@ class IncidentRepository(BaseRepository):
             data["updated_at"] = now_iso
 
             updated_raw = json.dumps(data, sort_keys=True)
+            updated_obj = self._deserialize_incident(updated_raw)
 
             cursor.execute(
                 """
@@ -239,7 +270,27 @@ class IncidentRepository(BaseRepository):
                 """,
                 (status.value, resolution, now_iso, updated_raw, incident_id),
             )
-            return self._deserialize_incident(updated_raw)
+
+            meta: dict[str, str] = {
+                "event_type": "incident_lifecycle_transition",
+                "origin": actor_origin,
+            }
+            if audit_metadata:
+                meta.update(audit_metadata)
+
+            audit_record = AuditRecord(
+                timestamp=now_dt,
+                actor_id=actor_origin,
+                action=AuditAction.INCIDENT_UPDATED,
+                entity_type="incident",
+                entity_id=incident_id,
+                before=before_state,
+                after=after_state,
+                metadata=meta,
+            )
+            AuditRepository(self.db).save(audit_record, cursor=cursor)
+
+            return updated_obj
 
     def list_incidents(
         self,

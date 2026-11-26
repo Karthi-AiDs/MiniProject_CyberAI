@@ -140,3 +140,39 @@ def test_update_incident_status_invalid_payload(client: TestClient, incident_rep
         "/api/v1/incidents/inc-patch-inv/status", json={"status": "INVALID_STATUS_VALUE"}
     )
     assert res_invalid.status_code == 422
+
+
+def test_patch_incident_status_appends_queryable_audit_record(
+    client: TestClient, incident_repo: IncidentRepository
+):
+    """PATCH /api/v1/incidents/{id}/status atomically records an audit entry readable via /api/v1/audit."""
+    inc = Incident(
+        incident_id="inc-api-audit-1",
+        severity=RiskLevel.HIGH,
+        status=IncidentStatus.OPEN,
+        source_id="agent-research",
+    )
+    incident_repo.save(inc)
+
+    # Missing/invalid PATCH attempts must not create audit entries
+    assert client.patch("/api/v1/incidents/inc-does-not-exist/status", json={"status": "RESOLVED"}).status_code == 404
+    assert client.patch("/api/v1/incidents/inc-api-audit-1/status", json={"status": "BOGUS"}).status_code == 422
+    assert client.get("/api/v1/audit?entity_id=inc-api-audit-1").json() == []
+
+    # Valid PATCH creates one INCIDENT_UPDATED audit record with honest unauthenticated origin
+    res = client.patch(
+        "/api/v1/incidents/inc-api-audit-1/status",
+        json={"status": "RESOLVED", "resolution": "Verified containment recommendation."},
+    )
+    assert res.status_code == 200
+
+    audit_res = client.get("/api/v1/audit?entity_id=inc-api-audit-1")
+    assert audit_res.status_code == 200
+    records = audit_res.json()
+    assert len(records) == 1
+    assert records[0]["action"] == "INCIDENT_UPDATED"
+    assert records[0]["entity_type"] == "incident"
+    assert records[0]["entity_id"] == "inc-api-audit-1"
+    assert records[0]["actor_id"] == "api-unauthenticated"
+    assert records[0]["before"]["status"] == "OPEN"
+    assert records[0]["after"]["status"] == "RESOLVED"

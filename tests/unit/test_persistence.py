@@ -535,8 +535,181 @@ class TestIncidentPersistence:
     def test_update_non_existent_incident_raises(self, temp_db: DatabaseManager):
         """Attempting to update an incident that does not exist raises RecordNotFoundError."""
         repo = IncidentRepository(temp_db)
+        audit_repo = AuditRepository(temp_db)
         with pytest.raises(RecordNotFoundError):
             repo.update_status("inc-missing", status=IncidentStatus.DISMISSED)
+        assert audit_repo.count() == 0
+
+    def test_update_status_appends_atomic_audit_and_preserves_correlated_fields(
+        self, temp_db: DatabaseManager
+    ):
+        """Updating Incident or CorrelatedIncident writes one INCIDENT_UPDATED audit record and preserves fields."""
+        t1 = datetime(2026, 11, 2, 10, 0, 0, tzinfo=timezone.utc)
+        repo = IncidentRepository(temp_db)
+        audit_repo = AuditRepository(temp_db)
+
+        corr = CorrelatedIncident(
+            incident_id="inc-corr-audit-1",
+            severity=RiskLevel.CRITICAL,
+            status=IncidentStatus.OPEN,
+            source_id="agent-research",
+            first_seen=t1,
+            last_seen=t1,
+            signal_ids=["sig-1"],
+            event_ids=["ev-1"],
+            source_ids=["agent-research"],
+            correlation_reasons=["Shared source"],
+            timeline=[
+                TimelineEntry(
+                    timestamp=t1,
+                    entry_type="EVENT",
+                    entry_id="ev-1",
+                    source_id="agent-research",
+                    target_id="tool-admin",
+                    description="Sensitive probe",
+                )
+            ],
+        )
+        repo.save(corr)
+
+        updated = repo.update_status(
+            "inc-corr-audit-1",
+            status=IncidentStatus.INVESTIGATING,
+            resolution="Triaging research agent alert.",
+            actor_origin="api-unauthenticated",
+        )
+        assert isinstance(updated, CorrelatedIncident)
+        assert updated.status == IncidentStatus.INVESTIGATING
+        assert updated.signal_ids == ["sig-1"]
+        assert updated.event_ids == ["ev-1"]
+        assert updated.source_ids == ["agent-research"]
+        assert len(updated.timeline) == 1
+
+        records = audit_repo.list_records(entity_id="inc-corr-audit-1")
+        assert len(records) == 1
+        rec = records[0]
+        assert rec.action == AuditAction.INCIDENT_UPDATED
+        assert rec.entity_type == "incident"
+        assert rec.entity_id == "inc-corr-audit-1"
+        assert rec.actor_id == "api-unauthenticated"
+        assert rec.before is not None and rec.after is not None
+        assert set(rec.before.keys()) == {"status", "resolution", "updated_at"}
+        assert set(rec.after.keys()) == {"status", "resolution", "updated_at"}
+        assert rec.before["status"] == "OPEN"
+        assert rec.after["status"] == "INVESTIGATING"
+        assert rec.after["resolution"] == "Triaging research agent alert."
+        # Ensure full incident/timeline payloads are not copied into audit
+        assert "timeline" not in rec.before and "timeline" not in rec.after
+
+    def test_update_status_noop_and_sequential_transitions(self, temp_db: DatabaseManager):
+        """No-op update creates no audit or timestamp change; resolution-only and sequential changes are audited."""
+        repo = IncidentRepository(temp_db)
+        audit_repo = AuditRepository(temp_db)
+        inc = Incident(
+            incident_id="inc-seq-1",
+            severity=RiskLevel.HIGH,
+            status=IncidentStatus.OPEN,
+            source_id="agent-1",
+        )
+        saved = repo.save(inc)
+
+        # No-op: same status and resolution=None
+        noop1 = repo.update_status("inc-seq-1", status=IncidentStatus.OPEN)
+        assert noop1.updated_at == saved.updated_at
+        assert len(audit_repo.list_records(entity_id="inc-seq-1")) == 0
+
+        # Real transition 1: OPEN -> INVESTIGATING
+        step1 = repo.update_status(
+            "inc-seq-1",
+            status=IncidentStatus.INVESTIGATING,
+            resolution="Initial triage",
+        )
+        assert len(audit_repo.list_records(entity_id="inc-seq-1")) == 1
+
+        # No-op: same status and same resolution string
+        noop2 = repo.update_status(
+            "inc-seq-1",
+            status=IncidentStatus.INVESTIGATING,
+            resolution="Initial triage",
+        )
+        assert noop2.updated_at == step1.updated_at
+        assert len(audit_repo.list_records(entity_id="inc-seq-1")) == 1
+
+        # Resolution-only change with same status IS audited
+        step2 = repo.update_status(
+            "inc-seq-1",
+            status=IncidentStatus.INVESTIGATING,
+            resolution="Updated triage notes",
+        )
+        assert step2.resolution == "Updated triage notes"
+        assert len(audit_repo.list_records(entity_id="inc-seq-1")) == 2
+
+        # Real transition 2: INVESTIGATING -> RESOLVED
+        repo.update_status("inc-seq-1", status=IncidentStatus.RESOLVED)
+        records = audit_repo.list_records(entity_id="inc-seq-1")
+        assert len(records) == 3
+        assert [r.after["status"] for r in records if r.after] == [
+            "INVESTIGATING",
+            "INVESTIGATING",
+            "RESOLVED",
+        ]
+
+    def test_update_status_audit_failure_rolls_back_incident_update(
+        self, temp_db: DatabaseManager
+    ):
+        """If AuditRepository.save raises on the shared cursor, the incident update rolls back completely."""
+        from unittest.mock import patch
+
+        repo = IncidentRepository(temp_db)
+        audit_repo = AuditRepository(temp_db)
+        inc = Incident(
+            incident_id="inc-rollback-1",
+            severity=RiskLevel.HIGH,
+            status=IncidentStatus.OPEN,
+            source_id="agent-1",
+            resolution="Initial",
+        )
+        saved = repo.save(inc)
+
+        with patch.object(
+            AuditRepository,
+            "save",
+            side_effect=RuntimeError("Simulated audit write failure"),
+        ):
+            with pytest.raises(RuntimeError, match="Simulated audit write failure"):
+                repo.update_status(
+                    "inc-rollback-1",
+                    status=IncidentStatus.RESOLVED,
+                    resolution="Should be rolled back",
+                )
+
+        # Verify real SQLite readback shows zero mutation
+        fetched = repo.get_by_id("inc-rollback-1")
+        assert fetched is not None
+        assert fetched.status == IncidentStatus.OPEN
+        assert fetched.resolution == "Initial"
+        assert fetched.updated_at == saved.updated_at
+        assert audit_repo.count() == 0
+
+    def test_audit_repository_shared_cursor_participates_in_rollback(
+        self, temp_db: DatabaseManager
+    ):
+        """AuditRepository.save(record, cursor=cur) does not commit independently."""
+        audit_repo = AuditRepository(temp_db)
+        rec = AuditRecord(
+            audit_id="audit-shared-cur-1",
+            actor_id="system",
+            action=AuditAction.INCIDENT_UPDATED,
+            entity_type="incident",
+            entity_id="inc-1",
+        )
+        with pytest.raises(RuntimeError, match="abort"):
+            with temp_db.transaction() as cur:
+                audit_repo.save(rec, cursor=cur)
+                raise RuntimeError("abort")
+
+        assert audit_repo.get_by_id("audit-shared-cur-1") is None
+        assert audit_repo.count() == 0
 
     def test_junction_queries_by_signal_and_event(self, temp_db: DatabaseManager):
         """Querying incidents by linked signal_id and event_id using junction tables."""

@@ -32,6 +32,12 @@ CyberSentinel is a controlled simulation and research prototype. The persistence
 5. **Input Immutability**:
    - Storage and query operations never mutate caller Pydantic models.
 
+6. **Atomic Incident Lifecycle Auditing (H05)**:
+   - `AuditRepository.save(record, cursor=...)` supports participating in a caller-held SQLite transaction cursor without opening a new connection or committing independently.
+   - `IncidentRepository.update_status(...)` appends one immutable `AuditAction.INCIDENT_UPDATED` (`entity_type="incident"`) `AuditRecord` in the **same SQLite transaction** as the incident `UPDATE`. If either write fails, both roll back atomically.
+   - **No-op idempotence**: Updating an incident with an unchanged `status` and unchanged `resolution` does not mutate `updated_at` and does not emit a misleading transition audit record. A resolution-only change with unchanged status *is* audited.
+   - **Scalar-only audit diffs & actor origin**: Audit `before` and `after` capture only `status`, `resolution`, and `updated_at` (never full incident payloads or timelines). API calls record `actor_id="api-unauthenticated"` (request-origin category, not an authenticated identity — authentication is deferred to H07).
+
 ---
 
 ## Package Architecture
