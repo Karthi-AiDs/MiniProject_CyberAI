@@ -154,8 +154,17 @@ result = runner.run("SCENARIO_1")
 
 print(f"Events: {len(result.events)}")
 print(f"Signals: {len(result.signals)}")
+print(f"Threat Sources: {len(result.source_analyses)} (Primary: {result.primary_source_id})")
 print(f"Risk: {result.summary['risk_score']} ({result.summary['risk_level']})")
 print(f"Containment Action: {result.summary['primary_containment_action']}")
 print(f"Requires Approval: {result.containment_plan.requires_approval}")
 print(f"Is Executed: {result.containment_plan.is_executed}")
 ```
+
+### Multi-Source Threat Attribution & Analysis (H03)
+
+`app/simulation/analysis.py` provides shared deterministic source discovery (`attribute_threat_evidence`) and per-source downstream analysis (`run_multi_source_analysis`) used by both `ScenarioRunner` and `EvaluationEngine`:
+- **Source Validation**: Discovers valid `AGENT` nodes in `SecurityGraph` from `SecuritySignal.evidence["source_id"]` (falling back to linked `event_id` metadata only when `source_id` is absent/empty) and denied `AuthorizationResult.source_id`. Unattributable, unknown, or non-agent IDs are recorded in `unassigned_signal_ids` / `diagnostics` and never fall back to `RESEARCH_ID`.
+- **Per-Source Isolation**: Each discovered agent receives an isolated `SourceThreatAnalysis` containing only its own `signal_ids`, `denied_references`, `event_ids`, `PropagationResult` (`POTENTIAL` mode), `BlastRadiusResult`, `RiskAssessmentResult`, and advisory `ContainmentPlan` (`is_executed=False`, `requires_approval=True`).
+- **Backward-Compatible Primary Aliases**: `ScenarioRunResult.propagation_result`, `risk_assessment`, `blast_radius`, and `containment_plan` (and summary scalar metrics) point to the deterministically selected primary source (highest `risk_score`, highest `blast_radius.score`, lexicographically lowest `source_id`) and are not cross-source aggregates.
+- **Atomic All-Source Persistence**: `ScenarioRunner.persist_run(..., source_analyses=...)` persists all per-source analyses and attack paths in a single SQLite transaction without double-persisting primary aliases.

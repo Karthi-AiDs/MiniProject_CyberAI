@@ -407,10 +407,10 @@ class IncidentCorrelationEngine:
             if matched_containment else []
         )
 
-        # Matched attack paths
+        # Matched attack paths (strictly scoped to incident source_ids)
         matched_paths = sorted(list({
             p.path_id for p in attack_paths
-            if p.source_id in source_ids or p.target_id in target_ids
+            if p.source_id in source_ids
         }))
 
         # 5. Deterministic Incident ID Generation

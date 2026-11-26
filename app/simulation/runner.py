@@ -50,10 +50,12 @@ from app.persistence.repositories.analysis_repo import AnalysisResultRepository
 from app.persistence.repositories.event_repo import EventRepository
 from app.persistence.repositories.incident_repo import IncidentRepository
 from app.persistence.repositories.signal_repo import SignalRepository
-from app.propagation.engine import PropagationEngine, PropagationMode, PropagationRequest
 from app.propagation.models import PropagationResult
-from app.risk.engine import RiskEngine
-from app.risk.models import RiskAssessmentRequest, RiskAssessmentResult
+from app.risk.models import RiskAssessmentResult
+from app.simulation.analysis import (
+    SourceThreatAnalysis,
+    run_multi_source_analysis,
+)
 from app.simulation.environment import SimulationEnvironment
 from app.simulation.scenarios import (
     CANONICAL_SCENARIO_NAMES,
@@ -62,7 +64,7 @@ from app.simulation.scenarios import (
     get_scenario_metadata,
     run_scenario,
 )
-from app.simulation.setup import RESEARCH_ID, build_default_environment
+from app.simulation.setup import build_default_environment
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -78,6 +80,11 @@ class ScenarioRunResult(BaseModel):
     events: list[RuntimeEvent] = Field(default_factory=list)
     authorization_results: list[AuthorizationResult] = Field(default_factory=list)
     signals: list[SecuritySignal] = Field(default_factory=list)
+    source_analyses: list[SourceThreatAnalysis] = Field(default_factory=list)
+    primary_source_id: str | None = None
+    unassigned_signal_ids: list[str] = Field(default_factory=list)
+    diagnostics: list[str] = Field(default_factory=list)
+    # Primary-source backward-compatible aliases (selected deterministically; not aggregates)
     propagation_result: PropagationResult | None = None
     risk_assessment: RiskAssessmentResult | None = None
     blast_radius: BlastRadiusResult | BlastRadius | None = None
@@ -129,6 +136,9 @@ class ScenarioRunResult(BaseModel):
             "containment_action": self.summary.get("primary_containment_action", "NONE"),
             "preserved_healthy_nodes": self.summary.get("preserved_healthy_nodes", []),
             "incidents_count": len(self.incidents),
+            "threat_sources_count": len(self.source_analyses),
+            "threat_sources": [a.source_id for a in self.source_analyses],
+            "primary_source_id": self.primary_source_id,
         }
 
         if include_evidence:
@@ -136,6 +146,8 @@ class ScenarioRunResult(BaseModel):
                 "events": [_serialize_obj(e) for e in self.events],
                 "authorization_results": [_serialize_obj(a) for a in self.authorization_results],
                 "signals": [_serialize_obj(s) for s in self.signals],
+                "source_analyses": [_serialize_obj(a) for a in self.source_analyses],
+                "diagnostics": list(self.diagnostics),
                 "propagation_result": _serialize_obj(self.propagation_result),
                 "risk_assessment": _serialize_obj(self.risk_assessment),
                 "blast_radius": _serialize_obj(self.blast_radius),
@@ -180,6 +192,12 @@ class ScenarioRunResult(BaseModel):
             f" Ground Truth Match:         {'PASS' if self.ground_truth.get('all_rules_detected', True) else 'DEVIATION'}",
             f"================================================================================",
         ]
+        if len(self.source_analyses) > 1:
+            sources_str = ", ".join(a.source_id for a in self.source_analyses)
+            lines.insert(
+                -1,
+                f" Threat Sources Analyzed:    {len(self.source_analyses)} ({sources_str}; primary: {self.primary_source_id})",
+            )
         return "\n".join(lines)
 
 
@@ -270,13 +288,38 @@ class ScenarioRunner:
         # 3. Generate simulation telemetry events
         events = run_scenario(sim_env, canonical_name)
 
+        return self.run_events(
+            scenario_name=canonical_name,
+            env=sim_env,
+            events=events,
+            scenario_id=meta.get("alias", canonical_name),
+            description=description,
+            expected_rules=meta.get("expected_rules", []),
+            is_attack=meta.get("is_attack", False),
+        )
+
+    def run_events(
+        self,
+        scenario_name: str,
+        env: SimulationEnvironment,
+        events: list[RuntimeEvent],
+        *,
+        scenario_id: str | None = None,
+        description: str = "Custom synthetic event stream",
+        expected_rules: list[str] | None = None,
+        is_attack: bool = False,
+    ) -> ScenarioRunResult:
+        """Execute the full security pipeline on a provided event sequence."""
+        canonical_name = scenario_name
+        resolved_alias = scenario_id or canonical_name
+
         # 4. Build SecurityGraph & Baseline Service
-        builder = GraphBuilder(sim_env)
+        builder = GraphBuilder(env)
         graph = builder.build()
         baseline_service = BaselineService.create_default()
 
         # 5. Evaluate policy authorization for each event
-        auth_service = AuthorizationService.from_graph(graph=graph, env=sim_env)
+        auth_service = AuthorizationService.from_graph(graph=graph, env=env)
         auth_results: list[AuthorizationResult] = []
         auth_map: dict[str, AuthorizationResult] = {}
 
@@ -311,6 +354,11 @@ class ScenarioRunner:
         denied_events = [res for res in auth_results if res.decision == AuthDecision.DENY]
         has_threat = len(signals) > 0 or len(denied_events) > 0
 
+        source_analyses: list[SourceThreatAnalysis] = []
+        primary_source_id: str | None = None
+        unassigned_signal_ids: list[str] = []
+        diagnostics: list[str] = []
+
         prop_res: PropagationResult | None = None
         blast_res: BlastRadiusResult | BlastRadius | None = None
         risk_res: RiskAssessmentResult | None = None
@@ -319,64 +367,29 @@ class ScenarioRunner:
         incidents: list[CorrelatedIncident] = []
 
         if has_threat:
-            # Identify suspicious threat source entity
-            threat_source = RESEARCH_ID
-            if signals:
-                threat_source = signals[0].evidence.get("source_id", RESEARCH_ID)
-            elif denied_events:
-                threat_source = denied_events[0].source_id
-
-            # Phase 8: Attack Propagation (POTENTIAL mode)
-            prop_engine = PropagationEngine(graph)
-            prop_res = prop_engine.analyze(
-                PropagationRequest(source_id=threat_source, mode=PropagationMode.POTENTIAL)
-            )
-
-            # Phase 10: Blast Radius Analysis
-            blast_engine = BlastRadiusEngine(graph)
-            blast_res = blast_engine.analyze(
-                source_id=threat_source, mode=PropagationMode.POTENTIAL
-            )
-
-            # Phase 9: Risk Assessment
-            risk_engine = RiskEngine()
-            risk_res = risk_engine.assess(
-                RiskAssessmentRequest(
-                    source_id=threat_source,
-                    signals=signals,
-                    propagation=prop_res,
-                )
-            )
-
-            # Phase 11: Selective Advisory Containment
-            cont_engine = ContainmentEngine(graph)
-            containment_plan = cont_engine.recommend(
-                source_id=threat_source,
-                signals=signals,
-                propagation=prop_res,
-                blast_radius=blast_res,
-                risk_assessment=risk_res,
-                prefer_relationship_restrictions=True,
-            )
-
-            # STRICT ADVISORY SAFETY INVARIANT ENFORCEMENT
-            assert containment_plan.is_executed is False, "ContainmentPlan must not be executed"
-            assert containment_plan.requires_approval is True, "ContainmentPlan must require approval"
-
-            # Phase 12: Incident Correlation
-            inc_engine = IncidentCorrelationEngine()
-            incident_res = inc_engine.correlate(
-                signals=signals,
+            multi_res = run_multi_source_analysis(
+                graph=graph,
                 events=events,
-                propagation_results=[prop_res],
-                attack_paths=prop_res.paths,
-                risk_assessments=[risk_res],
-                blast_radius_results=[blast_res],
-                containment_plans=[containment_plan],
+                signals=signals,
+                auth_results=auth_results,
             )
-            incidents = incident_res.incidents
+            source_analyses = multi_res.source_analyses
+            primary_source_id = multi_res.primary_source_id
+            unassigned_signal_ids = multi_res.unassigned_signal_ids
+            diagnostics = multi_res.diagnostics
+            incident_res = multi_res.incident_result
+            incidents = multi_res.incidents
+
+            primary = multi_res.primary_analysis
+            if primary is not None:
+                prop_res = primary.propagation_result
+                blast_res = primary.blast_radius
+                risk_res = primary.risk_assessment
+                containment_plan = primary.containment_plan
 
         # 9. Assemble summary metrics
+        # Summary scalar metrics reflect the deterministic primary source (not cross-source sums),
+        # while threat_sources_count / threat_sources expose the complete multi-source scope.
         triggered_rules = sorted(list({s.rule_id for s in signals}))
         primary_action_str = (
             str(containment_plan.primary_action.value)
@@ -397,6 +410,9 @@ class ScenarioRunner:
             "denied_actions_count": len(denied_events),
             "signals_count": len(signals),
             "triggered_rule_ids": triggered_rules,
+            "threat_sources_count": len(source_analyses),
+            "threat_sources": [a.source_id for a in source_analyses],
+            "primary_source_id": primary_source_id,
             "propagation_paths_count": len(prop_res.paths) if prop_res else 0,
             "risk_score": risk_res.risk_score if risk_res else 0.0,
             "risk_level": risk_res.risk_level.value if risk_res else "NONE",
@@ -416,12 +432,12 @@ class ScenarioRunner:
             "Clock advancement reflects discrete simulation ticks, not wall-clock durations.",
         ]
 
-        expected_rules = meta.get("expected_rules", [])
-        all_rules_detected = all(r in triggered_rules for r in expected_rules)
+        exp_rules = expected_rules or []
+        all_rules_detected = all(r in triggered_rules for r in exp_rules)
 
         ground_truth: dict[str, Any] = {
-            "is_attack": meta.get("is_attack", False),
-            "expected_rules": expected_rules,
+            "is_attack": is_attack,
+            "expected_rules": exp_rules,
             "detected_rules": triggered_rules,
             "all_rules_detected": all_rules_detected,
         }
@@ -436,15 +452,20 @@ class ScenarioRunner:
                 risk_res=risk_res,
                 blast_res=blast_res,
                 containment_plan=containment_plan,
+                source_analyses=source_analyses,
             )
 
         return ScenarioRunResult(
             scenario_name=canonical_name,
-            scenario_id=meta.get("alias", canonical_name),
+            scenario_id=resolved_alias,
             description=description,
             events=events,
             authorization_results=auth_results,
             signals=signals,
+            source_analyses=source_analyses,
+            primary_source_id=primary_source_id,
+            unassigned_signal_ids=unassigned_signal_ids,
+            diagnostics=diagnostics,
             propagation_result=prop_res,
             risk_assessment=risk_res,
             blast_radius=blast_res,
@@ -472,8 +493,13 @@ class ScenarioRunner:
         risk_res: RiskAssessmentResult | None = None,
         blast_res: BlastRadiusResult | BlastRadius | None = None,
         containment_plan: ContainmentPlan | None = None,
+        source_analyses: list[SourceThreatAnalysis] | None = None,
     ) -> dict[str, int]:
-        """Persist scenario run results into SQLite via Phase 13 repositories."""
+        """Persist scenario run results into SQLite via Phase 13 repositories.
+
+        When source_analyses is provided and non-empty, all per-source analyses are
+        persisted in one atomic transaction without double-persisting primary aliases.
+        """
         if self.db_manager is None:
             return {"events": 0, "signals": 0, "incidents": 0, "analysis": 0}
 
@@ -497,23 +523,39 @@ class ScenarioRunner:
                 inc_repo.save(inc, cursor=cursor)
                 counts["incidents"] += 1
 
-            if prop_res:
-                analysis_repo.save_propagation(prop_res, cursor=cursor)
-                for path in prop_res.paths:
-                    analysis_repo.save_attack_path(path, cursor=cursor)
-                counts["analysis"] += 1
+            if source_analyses:
+                for analysis in source_analyses:
+                    analysis_repo.save_propagation(analysis.propagation_result, cursor=cursor)
+                    for path in analysis.propagation_result.paths:
+                        analysis_repo.save_attack_path(path, cursor=cursor)
+                    counts["analysis"] += 1
 
-            if risk_res:
-                analysis_repo.save_risk_assessment(risk_res, cursor=cursor)
-                counts["analysis"] += 1
+                    analysis_repo.save_risk_assessment(analysis.risk_assessment, cursor=cursor)
+                    counts["analysis"] += 1
 
-            if blast_res:
-                analysis_repo.save_blast_radius(blast_res, cursor=cursor)
-                counts["analysis"] += 1
+                    analysis_repo.save_blast_radius(analysis.blast_radius, cursor=cursor)
+                    counts["analysis"] += 1
 
-            if containment_plan:
-                analysis_repo.save_containment_plan(containment_plan, cursor=cursor)
-                counts["analysis"] += 1
+                    analysis_repo.save_containment_plan(analysis.containment_plan, cursor=cursor)
+                    counts["analysis"] += 1
+            else:
+                if prop_res:
+                    analysis_repo.save_propagation(prop_res, cursor=cursor)
+                    for path in prop_res.paths:
+                        analysis_repo.save_attack_path(path, cursor=cursor)
+                    counts["analysis"] += 1
+
+                if risk_res:
+                    analysis_repo.save_risk_assessment(risk_res, cursor=cursor)
+                    counts["analysis"] += 1
+
+                if blast_res:
+                    analysis_repo.save_blast_radius(blast_res, cursor=cursor)
+                    counts["analysis"] += 1
+
+                if containment_plan:
+                    analysis_repo.save_containment_plan(containment_plan, cursor=cursor)
+                    counts["analysis"] += 1
 
         return counts
 

@@ -30,11 +30,7 @@ from app.authorization.service import (
     AuthorizationService,
 )
 from app.baseline.service import BaselineService
-from app.blast_radius.engine import BlastRadiusEngine
-from app.blast_radius.models import BlastRadius, BlastRadiusResult
 from app.common.enums import AuthDecision
-from app.containment.engine import ContainmentEngine
-from app.containment.models import ContainmentPlan
 from app.detection.engine import DetectionEngine
 from app.evaluation.cases import (
     ALL_EVALUATION_CASES,
@@ -49,16 +45,8 @@ from app.evaluation.models import (
     EvaluationSuiteResult,
 )
 from app.graph.builder import GraphBuilder
-from app.incidents.engine import IncidentCorrelationEngine
-from app.incidents.models import IncidentCorrelationResult
-from app.models.event import RuntimeEvent
-from app.models.signal import SecuritySignal
-from app.propagation.engine import PropagationEngine, PropagationMode, PropagationRequest
-from app.propagation.models import PropagationResult
-from app.risk.engine import RiskEngine
-from app.risk.models import RiskAssessmentRequest, RiskAssessmentResult
+from app.simulation.analysis import run_multi_source_analysis
 from app.simulation.runner import should_evaluate_authorization
-from app.simulation.setup import RESEARCH_ID
 
 
 class EvaluationEngine:
@@ -121,66 +109,25 @@ class EvaluationEngine:
         incidents_count = 0
 
         if has_threat:
-            threat_source = RESEARCH_ID
-            if signals:
-                threat_source = signals[0].evidence.get("source_id", RESEARCH_ID)
-            elif denied_events:
-                threat_source = denied_events[0].source_id
-
-            # Phase 8: Propagation
-            prop_engine = PropagationEngine(graph)
-            prop_res = prop_engine.analyze(
-                PropagationRequest(source_id=threat_source, mode=PropagationMode.POTENTIAL)
-            )
-
-            # Phase 10: Blast Radius
-            blast_engine = BlastRadiusEngine(graph)
-            blast_res = blast_engine.analyze(
-                source_id=threat_source, mode=PropagationMode.POTENTIAL
-            )
-            blast_score = blast_res.score
-
-            # Phase 9: Risk
-            risk_engine = RiskEngine()
-            risk_res = risk_engine.assess(
-                RiskAssessmentRequest(
-                    source_id=threat_source,
-                    signals=signals,
-                    propagation=prop_res,
-                )
-            )
-            risk_score = risk_res.risk_score
-            risk_level = risk_res.risk_level.value
-
-            # Phase 11: Containment
-            cont_engine = ContainmentEngine(graph)
-            cont_plan = cont_engine.recommend(
-                source_id=threat_source,
-                signals=signals,
-                propagation=prop_res,
-                blast_radius=blast_res,
-                risk_assessment=risk_res,
-                prefer_relationship_restrictions=True,
-            )
-            containment_action = (
-                str(cont_plan.primary_action.value)
-                if cont_plan and cont_plan.primary_action
-                else "NONE"
-            )
-            containment_status = cont_plan.status
-
-            # Phase 12: Incident Correlation
-            inc_engine = IncidentCorrelationEngine()
-            inc_res = inc_engine.correlate(
-                signals=signals,
+            multi_res = run_multi_source_analysis(
+                graph=graph,
                 events=events,
-                propagation_results=[prop_res],
-                attack_paths=prop_res.paths,
-                risk_assessments=[risk_res],
-                blast_radius_results=[blast_res],
-                containment_plans=[cont_plan],
+                signals=signals,
+                auth_results=auth_results,
             )
-            incidents_count = len(inc_res.incidents)
+            primary = multi_res.primary_analysis
+            if primary is not None:
+                blast_score = primary.blast_radius.score
+                risk_score = primary.risk_assessment.risk_score
+                risk_level = primary.risk_assessment.risk_level.value
+                cont_plan = primary.containment_plan
+                containment_action = (
+                    str(cont_plan.primary_action.value)
+                    if cont_plan and cont_plan.primary_action
+                    else "NONE"
+                )
+                containment_status = cont_plan.status
+            incidents_count = len(multi_res.incidents)
 
         # 8. Dual classification evaluation
         triggered_rules = sorted(list({s.rule_id for s in signals}))
