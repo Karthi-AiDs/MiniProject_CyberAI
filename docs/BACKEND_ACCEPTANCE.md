@@ -33,6 +33,6 @@
 | **Evaluation Corpus (27 cases)** | `python -m app.evaluation.cli --all --json` | **Exit 0** (`TP=13, TN=14, FP=0, FN=0` for Combined & Rules-Only; synthetic only) |
 | **Dependency Integrity** | `python -m pip check` | **Exit 0** (`No broken requirements found.`) |
 | **Unsafe Pattern Scan** | `Select-String` over `app/**/*.py` for `eval(`, `exec(`, `pickle`, `subprocess`, `shell=True` | **0 matches** |
-| **Vulnerability Scanner (`pip-audit`)** | `python -m pip_audit --version` | **NOT RUN** (`No module named pip_audit` in local venv; CVE lookup unavailable offline) |
+| **Vulnerability Scanner (`pip-audit`)** | `python -m pip_audit -r requirements.txt` | **Exit 1 — Found 18 known vulnerability entries across 3 packages** (`python-dotenv==1.0.1`: `PYSEC-2026-2270` → fix `1.2.2`; `pytest==8.3.3`: `PYSEC-2026-1845` → fix `9.0.3`; `starlette==0.38.6` via `fastapi==0.115.0`: `PYSEC-2026-1943`, `PYSEC-2026-1941`, `PYSEC-2026-161`, `PYSEC-2026-2281`, `PYSEC-2026-2280`, `PYSEC-2026-249`, `PYSEC-2026-248` → fixes `0.40.0`–`1.3.1`). Left unpatched pending ChatGPT freeze/upgrade authorization. |
 | **Controlled Strix Assessment** | N/A | **NOT RUN** (tool not available in this environment) |
-| **GitHub Actions CI** | `gh --version` | **CI NOT VERIFIED** (`gh` CLI not installed; `.github/workflows/ci.yml` checks executed locally above) |
+| **GitHub Actions CI** | `gh --version` / `Invoke-RestMethod api.github.com/.../actions/runs?head_sha=5aa3a1f...` | **CI NOT VERIFIED** (`gh` CLI not installed; unauthenticated GitHub REST API returned HTTP 403 `API rate limit exceeded`; `github.com/.../actions` web fetch aborted. `.github/workflows/ci.yml` checks passed locally.) |
