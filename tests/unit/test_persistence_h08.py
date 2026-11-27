@@ -32,9 +32,9 @@ def _create_v1_database(db_path: str, insert_unsafe_row: bool = False) -> None:
             "        is_executed INTEGER NOT NULL DEFAULT 0 CHECK (is_executed = 0),\n"
             "        timestamp TEXT NOT NULL,\n"
             "        raw_payload TEXT NOT NULL CHECK (\n"
-            "            json_valid(raw_payload) = 1\n"
-            "            AND json_extract(raw_payload, '$.requires_approval') = 1\n"
-            "            AND json_extract(raw_payload, '$.is_executed') = 0\n"
+            "            json_valid(raw_payload) IS 1\n"
+            "            AND json_type(raw_payload, '$.requires_approval') IS 'true'\n"
+            "            AND json_type(raw_payload, '$.is_executed') IS 'false'\n"
             "        )",
             "requires_approval INTEGER NOT NULL DEFAULT 1,\n"
             "        is_executed INTEGER NOT NULL DEFAULT 0,\n"
@@ -109,8 +109,79 @@ def _create_v1_database(db_path: str, insert_unsafe_row: bool = False) -> None:
         conn.close()
 
 
+_INVALID_RAW_PAYLOADS = [
+    "{}",
+    '{"requires_approval": true}',
+    '{"is_executed": false}',
+    '{"requires_approval": null, "is_executed": false}',
+    '{"requires_approval": true, "is_executed": null}',
+    '{"requires_approval": 1, "is_executed": 0}',
+    '{"requires_approval": "true", "is_executed": "false"}',
+    '{"requires_approval": false, "is_executed": false}',
+    '{"requires_approval": true, "is_executed": true}',
+    "not-valid-json",
+]
+
+
 class TestSchemaV2AndSqlConstraints:
     """Tests SQLite CHECK constraints on fresh V2 and migrated V1->V2 databases."""
+
+    @pytest.mark.parametrize("bad_payload", _INVALID_RAW_PAYLOADS)
+    def test_fresh_v2_rejects_null_missing_wrong_type_and_unsafe_json_payloads(
+        self, tmp_path, bad_payload: str
+    ):
+        db_file = tmp_path / "fresh_json_check.db"
+        db = DatabaseManager(PersistenceConfig(db_path=str(db_file), journal_mode="DELETE"))
+        try:
+            valid = ContainmentPlan(plan_id="plan-valid-seed", source_id="agent-research")
+            AnalysisResultRepository(db).save_containment_plan(valid)
+
+            with db.connection() as conn:
+                with pytest.raises(sqlite3.IntegrityError):
+                    conn.execute(
+                        """
+                        INSERT INTO containment_plans (
+                            plan_id, source_id, status, total_recommendations,
+                            projected_risk_reduction, requires_approval, is_executed, timestamp, raw_payload
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        ("bad-ins", "agent-1", "RECOMMENDED", 0, 0.0, 1, 0, "2026-01-01T00:00:00Z", bad_payload),
+                    )
+                with pytest.raises(sqlite3.IntegrityError):
+                    conn.execute(
+                        "UPDATE containment_plans SET raw_payload = ? WHERE plan_id = ?",
+                        (bad_payload, "plan-valid-seed"),
+                    )
+        finally:
+            db.close()
+
+    @pytest.mark.parametrize("bad_payload", _INVALID_RAW_PAYLOADS)
+    def test_migrated_v1_to_v2_rejects_null_missing_wrong_type_and_unsafe_json_payloads(
+        self, tmp_path, bad_payload: str
+    ):
+        db_file = tmp_path / "migrated_json_check.db"
+        _create_v1_database(str(db_file), insert_unsafe_row=False)
+        db = DatabaseManager(PersistenceConfig(db_path=str(db_file), journal_mode="DELETE"))
+        try:
+            assert db.get_schema_version() == 2
+            with db.connection() as conn:
+                with pytest.raises(sqlite3.IntegrityError):
+                    conn.execute(
+                        """
+                        INSERT INTO containment_plans (
+                            plan_id, source_id, status, total_recommendations,
+                            projected_risk_reduction, requires_approval, is_executed, timestamp, raw_payload
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        ("bad-mig-ins", "agent-1", "RECOMMENDED", 0, 0.0, 1, 0, "2026-01-01T00:00:00Z", bad_payload),
+                    )
+                with pytest.raises(sqlite3.IntegrityError):
+                    conn.execute(
+                        "UPDATE containment_plans SET raw_payload = ? WHERE plan_id = ?",
+                        (bad_payload, "plan-v1-valid"),
+                    )
+        finally:
+            db.close()
 
     def test_fresh_db_reaches_v2_and_rejects_direct_sql_tampering(self, tmp_path):
         db_file = tmp_path / "fresh_v2.db"
@@ -319,3 +390,64 @@ class TestSqliteConcurrencyAndAtomicity:
             assert audit_repo.count() == 4
         finally:
             db.close()
+
+    def test_explicit_connection_transaction_and_close_race_on_memory_db(self):
+        """Explicit conn= transactions serialize cleanly and close() waits for active tx."""
+        db = DatabaseManager(PersistenceConfig.in_memory())
+        evt_repo = EventRepository(db)
+        shared_conn = db.get_connection()
+
+        entered_tx = threading.Event()
+        allow_commit = threading.Event()
+        tx_completed = threading.Event()
+
+        def explicit_conn_worker() -> None:
+            with db.transaction(conn=shared_conn) as cur:
+                entered_tx.set()
+                allow_commit.wait(timeout=5.0)
+                cur.execute(
+                    """
+                    INSERT INTO runtime_events (
+                        event_id, timestamp, source_id, target_id,
+                        source_type, target_type, action, status, raw_payload
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "ev-explicit-conn-1",
+                        "2026-01-01T00:00:00+00:00",
+                        "agent-research",
+                        "tool-search",
+                        "AGENT",
+                        "TOOL",
+                        "READ",
+                        "ALLOWED",
+                        RuntimeEvent(
+                            event_id="ev-explicit-conn-1",
+                            source_id="agent-research",
+                            target_id="tool-search",
+                            source_type=NodeType.AGENT,
+                            target_type=NodeType.TOOL,
+                            action="READ",
+                        ).model_dump_json(),
+                    ),
+                )
+            tx_completed.set()
+
+        t = threading.Thread(target=explicit_conn_worker)
+        t.start()
+        assert entered_tx.wait(timeout=5.0)
+
+        # Start close() in another thread while explicit transaction is still open
+        close_thread = threading.Thread(target=db.close)
+        close_thread.start()
+
+        # Verify close() did NOT prematurely close while tx is active; let tx finish
+        assert not tx_completed.is_set()
+        allow_commit.set()
+        t.join(timeout=5.0)
+        close_thread.join(timeout=5.0)
+
+        assert tx_completed.is_set()
+        assert db.is_closed
+        with pytest.raises(DatabaseInitializationError):
+            db.initialize_schema()

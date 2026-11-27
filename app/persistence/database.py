@@ -72,24 +72,31 @@ class DatabaseManager:
         For in-memory configurations, returns the persistent shared connection.
         For file databases, creates and configures a new connection.
         """
-        if self._closed:
-            raise DatabaseConnectionError("Cannot obtain connection: DatabaseManager has been closed.")
-
         if self.config.is_memory:
-            if self._memory_conn is None:
-                try:
-                    conn = sqlite3.connect(
-                        self.config.db_path,
-                        timeout=self.config.timeout,
-                        check_same_thread=False,
-                    )
-                    self._configure_connection(conn)
-                    self._memory_conn = conn
-                except Exception as exc:
+            with self._tx_lock:
+                if self._closed:
                     raise DatabaseConnectionError(
-                        f"Failed to create in-memory database: {exc}"
-                    ) from exc
-            return self._memory_conn
+                        "Cannot obtain connection: DatabaseManager has been closed."
+                    )
+                if self._memory_conn is None:
+                    try:
+                        conn = sqlite3.connect(
+                            self.config.db_path,
+                            timeout=self.config.timeout,
+                            check_same_thread=False,
+                        )
+                        self._configure_connection(conn)
+                        self._memory_conn = conn
+                    except Exception as exc:
+                        raise DatabaseConnectionError(
+                            f"Failed to create in-memory database: {exc}"
+                        ) from exc
+                return self._memory_conn
+
+        if self._closed:
+            raise DatabaseConnectionError(
+                "Cannot obtain connection: DatabaseManager has been closed."
+            )
 
         try:
             conn = sqlite3.connect(
@@ -136,15 +143,35 @@ class DatabaseManager:
         on unhandled exceptions.
         """
         if conn is not None:
-            cursor = conn.cursor()
-            try:
-                yield cursor
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-            finally:
-                cursor.close()
+            if self.config.is_memory:
+                with self._tx_lock:
+                    if self._closed:
+                        raise DatabaseConnectionError(
+                            "Cannot start transaction: DatabaseManager has been closed."
+                        )
+                    cursor = conn.cursor()
+                    try:
+                        if not conn.in_transaction:
+                            conn.execute("BEGIN IMMEDIATE")
+                        yield cursor
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        raise
+                    finally:
+                        cursor.close()
+            else:
+                cursor = conn.cursor()
+                try:
+                    if not conn.in_transaction:
+                        conn.execute("BEGIN IMMEDIATE")
+                    yield cursor
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+                finally:
+                    cursor.close()
         elif self.config.is_memory:
             with self._tx_lock:
                 active_conn = self.get_connection()
@@ -178,6 +205,10 @@ class DatabaseManager:
             The current active schema version.
         """
         with self._init_lock:
+            if self._closed:
+                raise DatabaseInitializationError(
+                    "Failed to initialize database schema: DatabaseManager has been closed."
+                )
             try:
                 with self.connection() as conn:
                     return apply_migrations(conn)
@@ -193,13 +224,15 @@ class DatabaseManager:
 
     def close(self) -> None:
         """Safely close and clean up active database connections."""
-        if self._closed:
-            return
-        if self._memory_conn is not None:
-            try:
-                self._memory_conn.close()
-            except Exception:
-                pass
-            self._memory_conn = None
-        self._closed = True
+        with self._init_lock:
+            with self._tx_lock:
+                if self._closed:
+                    return
+                if self._memory_conn is not None:
+                    try:
+                        self._memory_conn.close()
+                    except Exception:
+                        pass
+                    self._memory_conn = None
+                self._closed = True
 

@@ -205,9 +205,9 @@ SCHEMA_V1_STATEMENTS = [
         is_executed INTEGER NOT NULL DEFAULT 0 CHECK (is_executed = 0),
         timestamp TEXT NOT NULL,
         raw_payload TEXT NOT NULL CHECK (
-            json_valid(raw_payload) = 1
-            AND json_extract(raw_payload, '$.requires_approval') = 1
-            AND json_extract(raw_payload, '$.is_executed') = 0
+            json_valid(raw_payload) IS 1
+            AND json_type(raw_payload, '$.requires_approval') IS 'true'
+            AND json_type(raw_payload, '$.is_executed') IS 'false'
         )
     );
     """,
@@ -317,9 +317,9 @@ def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
                 is_executed INTEGER NOT NULL DEFAULT 0 CHECK (is_executed = 0),
                 timestamp TEXT NOT NULL,
                 raw_payload TEXT NOT NULL CHECK (
-                    json_valid(raw_payload) = 1
-                    AND json_extract(raw_payload, '$.requires_approval') = 1
-                    AND json_extract(raw_payload, '$.is_executed') = 0
+                    json_valid(raw_payload) IS 1
+                    AND json_type(raw_payload, '$.requires_approval') IS 'true'
+                    AND json_type(raw_payload, '$.is_executed') IS 'false'
                 )
             );
             """
