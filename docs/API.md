@@ -157,7 +157,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ### 2. Update Incident Status (`PATCH /api/v1/incidents/{id}/status`)
 > [!NOTE]
-> **Atomic Audit & Actor Origin (H05):** Every real status or resolution change atomically appends one `INCIDENT_UPDATED` record to `/api/v1/audit` in the same SQLite transaction, with `actor_id="api-unauthenticated"` (reflecting the unauthenticated Phase 14 API, not a verified user identity). No-op updates emit no audit record.
+> **Atomic Audit & Actor Origin (H05 / H07):** Every real status or resolution change requires the `operator` role and atomically appends one `INCIDENT_UPDATED` record to `/api/v1/audit` in the same SQLite transaction, with `actor_id="api-key:operator:<principal_id>"` (where `<principal_id>` is a non-secret server-configured label or truncated SHA-256 fingerprint). No-op updates emit no audit record.
 **Request:**
 ```json
 {
