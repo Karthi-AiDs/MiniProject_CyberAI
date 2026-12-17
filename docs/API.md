@@ -20,11 +20,22 @@ export CYBERSENTINEL_OPERATOR_API_KEYS="<operator-api-key-placeholder>"
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
+### Localhost-Only Startup (D01 Demo & API Server)
+
+Bind strictly to `127.0.0.1` for local mini-project demonstrations:
+
+```bash
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+> [!IMPORTANT]
+> **Synthetic Demonstration Scope:** CyberSentinel runs entirely on localhost using controlled synthetic scenarios. No live agents, production infrastructure, or cloud systems are monitored or modified.
+
 ### Authentication, RBAC & Abuse Controls (H07)
 - **Fail-Closed Auth**: All `/api/v1/*` routes require `X-API-Key` verified with constant-time `hmac.compare_digest`. If no keys are configured, `/api/v1/*` returns **HTTP 503** (`SecurityNotConfigured`). `/health` remains public and readiness-only.
 - **Role Matrix**:
-  - `reader` (`CYBERSENTINEL_READER_API_KEYS`): `GET /api/v1/*` only. Write attempts return **HTTP 403**.
-  - `operator` (`CYBERSENTINEL_OPERATOR_API_KEYS`): `GET /api/v1/*`, `POST /api/v1/events`, `POST /api/v1/events/batch`, and `PATCH /api/v1/incidents/{incident_id}/status` (audits `actor_id="api-key:operator:<principal_id>"`, where `<principal_id>` is a non-secret server-configured label or truncated SHA-256 fingerprint).
+  - `reader` (`CYBERSENTINEL_READER_API_KEYS`): `GET /api/v1/*` (including `GET /api/v1/demo/scenarios`). Write/run attempts return **HTTP 403**.
+  - `operator` (`CYBERSENTINEL_OPERATOR_API_KEYS`): `GET /api/v1/*`, `POST /api/v1/demo/scenarios/{scenario_id}/run`, `POST /api/v1/events`, `POST /api/v1/events/batch`, and `PATCH /api/v1/incidents/{incident_id}/status` (audits `actor_id="api-key:operator:<principal_id>"`, where `<principal_id>` is a non-secret server-configured label or truncated SHA-256 fingerprint).
 - **Key Rotation / Revocation**: Update `CYBERSENTINEL_READER_API_KEYS` / `CYBERSENTINEL_OPERATOR_API_KEYS` (comma-separated) and restart; removing a key revokes it immediately.
 - **Request Size & Batch Bounds**: Streaming ASGI middleware enforces actual received bytes (**64 KiB** single event, **256 KiB** batch, **HTTP 413** on excess). Batch requests are bounded to **1..100** items (**HTTP 422**).
 - **Rate Limiting**: Process-local, thread-safe sliding-window limiter (defaults: **60 req/min** read, **30 req/min** write, **15 req/min** invalid auth per client IP without trusting `X-Forwarded-For`), returning **HTTP 429** with `Retry-After`. *Multi-worker / reverse-proxy deployments require a shared store and trusted proxy configuration.*
@@ -98,6 +109,17 @@ python -m uvicorn app.main:app --reload --port 8000
 | `GET` | `/api/v1/audit` | 200 | Read-only list of audit records with filters |
 | `GET` | `/api/v1/audit/{audit_id}` | 200 / 404 | Read-only detail for an audit log entry |
 
+### Local Demonstration Adapter (Phase D01)
+| Method | Path | Role | Status | Description |
+|---|---|---|---|---|
+| `GET` | `/api/v1/demo/scenarios` | `reader` | 200 | List the 7 approved synthetic demonstration scenarios |
+| `POST` | `/api/v1/demo/scenarios/{scenario_id}/run` | `operator` | 200 / 403 / 404 / 409 | Run an approved synthetic scenario in memory (no SQLite persistence, advisory-only containment) |
+
+> [!NOTE]
+> **Synthetic Scenario Execution vs. Event Ingestion:**
+> `POST /api/v1/demo/scenarios/{scenario_id}/run` executes a controlled, isolated in-memory simulation via `ScenarioRunner.run(scenario_id)` and returns detection, propagation, risk, blast-radius, and advisory containment findings directly without writing to SQLite.
+> By contrast, `POST /api/v1/events` is **storage-only**: it persists untrusted telemetry as `PENDING` and does **not** run the detection or containment pipeline.
+
 ---
 
 ## Request & Response Examples
@@ -156,6 +178,73 @@ python -m uvicorn app.main:app --reload --port 8000
   "updated_at": "2026-11-17T14:15:00Z"
 }
 ```
+
+### 3. List Demo Scenarios (`GET /api/v1/demo/scenarios`)
+**Request:**
+```bash
+curl -s http://127.0.0.1:8000/api/v1/demo/scenarios \
+  -H "X-API-Key: <reader-or-operator-key>"
+```
+**Response (200 OK):**
+```json
+{
+  "total": 7,
+  "synthetic_only": true,
+  "scenarios": [
+    {
+      "scenario_id": "NORMAL_OPERATION",
+      "title": "Normal Multi-Agent Operation",
+      "description": "Baseline multi-agent pipelines with 15 legitimate operations exercising configured relationships.",
+      "is_attack": false,
+      "synthetic_only": true
+    }
+  ]
+}
+```
+
+### 4. Run Synthetic Demo Scenario (`POST /api/v1/demo/scenarios/{scenario_id}/run`)
+Approved IDs: `NORMAL_OPERATION`, `SCENARIO_1`, `SCENARIO_2`, `SCENARIO_3`, `SCENARIO_4`, `SCENARIO_5`, `SCENARIO_6`.
+
+**Request:**
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/demo/scenarios/SCENARIO_6/run \
+  -H "X-API-Key: <operator-key>"
+```
+**Response (200 OK, abbreviated):**
+```json
+{
+  "scenario_id": "SCENARIO_6",
+  "title": "Cascading Multi-Hop Exposure",
+  "description": "Multi-hop graph propagation toward sensitive assets with selective containment recommendation.",
+  "synthetic_only": true,
+  "persisted_to_db": false,
+  "events_count": 7,
+  "denied_actions_count": 3,
+  "signals_count": 7,
+  "suspicious_behavior_detected": true,
+  "primary_source_id": "agent-research",
+  "threat_sources_count": 1,
+  "risk_level": "CRITICAL",
+  "risk_score": 100.0,
+  "propagation_paths_count": 10,
+  "containment": {
+    "plan_id": "plan-...",
+    "status": "RECOMMENDED",
+    "primary_action": "RESTRICT_RELATIONSHIP",
+    "requires_approval": true,
+    "is_executed": false
+  },
+  "triggered_rule_ids": ["DET-001", "DET-003", "DET-004", "DET-008", "DET-009"],
+  "limitations": [
+    "Controlled simulation prototype: no real external systems or network targets were contacted.",
+    "Selective containment plans are strictly non-executable recommendations requiring human operator approval.",
+    "Graph propagation traversal calculates reachability bounds; it does not confirm agent compromise or exploitation."
+  ],
+  "truncated": false,
+  "truncation_notes": []
+}
+```
+Containment recommendations are **advisory only** (`requires_approval=true`, `is_executed=false`). No execution endpoint exists. Simultaneous demo runs return **HTTP 409 Conflict** via the process-local concurrency guard.
 
 ---
 

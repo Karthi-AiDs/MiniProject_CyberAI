@@ -6,6 +6,7 @@ the CyberSentinel REST API with Uvicorn.
 """
 
 from contextlib import asynccontextmanager
+import threading
 from typing import AsyncGenerator
 from fastapi import APIRouter, FastAPI
 
@@ -21,6 +22,7 @@ from app.api.routes import (
     analysis_router,
     audit_router,
     containment_router,
+    demo_router,
     events_router,
     health_router,
     incidents_router,
@@ -95,6 +97,7 @@ def create_app(
         app.state.db_manager = db_manager
     app.state.security_config = sec_cfg
     app.state.rate_limiter = limiter
+    app.state.demo_run_lock = threading.Lock()
 
     # Register custom exception handlers
     setup_exception_handlers(app)
@@ -123,6 +126,7 @@ def create_app(
     v1_router.include_router(analysis_router)
     v1_router.include_router(containment_router)
     v1_router.include_router(audit_router)
+    v1_router.include_router(demo_router)
     app.include_router(v1_router)
 
     return app
