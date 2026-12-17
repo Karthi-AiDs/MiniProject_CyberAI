@@ -245,3 +245,85 @@ class TestDemoScenarioExecution:
         bounded = demo_routes._bound_list([1, 2, 3, 4, 5], 3, "items", notes)
         assert bounded == [1, 2, 3]
         assert notes == ["items truncated from 5 to 3 items."]
+
+
+class TestDemoGraphOutput:
+    def test_normal_operation_graph_has_configured_topology_and_no_potential_paths(
+        self, client: TestClient
+    ) -> None:
+        res = client.post("/api/v1/demo/scenarios/NORMAL_OPERATION/run")
+        assert res.status_code == 200
+        graph = res.json()["graph"]
+        assert graph is not None
+        assert graph["nodes_count"] == 14
+        assert graph["configured_edges_count"] == 9
+        assert graph["potential_path_edges_count"] == 0
+        assert graph["edges_count"] == 9
+        assert graph["truncated"] is False
+
+        node_ids = {n["node_id"] for n in graph["nodes"]}
+        node_types = {n["node_type"] for n in graph["nodes"]}
+        assert node_types == {"AGENT", "TOOL", "SERVICE", "RESOURCE"}
+        assert all(n["is_primary_source"] is False for n in graph["nodes"])
+
+        for edge in graph["edges"]:
+            assert edge["source_id"] in node_ids
+            assert edge["target_id"] in node_ids
+            assert edge["edge_kind"] == "CONFIGURED_RELATIONSHIP"
+            assert edge["is_potential_only"] is False
+            assert edge["label"].startswith("CONFIGURED:")
+
+    def test_scenario_6_graph_distinguishes_configured_and_potential_edges(
+        self, client: TestClient
+    ) -> None:
+        res = client.post("/api/v1/demo/scenarios/SCENARIO_6/run")
+        assert res.status_code == 200
+        body = res.json()
+        graph = body["graph"]
+        assert graph is not None
+        assert graph["nodes_count"] == 14
+        assert graph["configured_edges_count"] == 11
+        assert graph["potential_path_edges_count"] > 0
+        assert graph["edges_count"] == (
+            graph["configured_edges_count"] + graph["potential_path_edges_count"]
+        )
+        assert "reachability" in graph["edge_semantics_note"].lower()
+        assert "not prove" in graph["edge_semantics_note"].lower()
+
+        node_ids = {n["node_id"] for n in graph["nodes"]}
+        primary_nodes = [n for n in graph["nodes"] if n["is_primary_source"]]
+        assert len(primary_nodes) == 1
+        assert primary_nodes[0]["node_id"] == body["primary_source_id"]
+
+        configured = [
+            e for e in graph["edges"] if e["edge_kind"] == "CONFIGURED_RELATIONSHIP"
+        ]
+        potential = [
+            e for e in graph["edges"] if e["edge_kind"] == "POTENTIAL_ATTACK_PATH_EDGE"
+        ]
+        assert len(configured) == graph["configured_edges_count"]
+        assert len(potential) == graph["potential_path_edges_count"]
+        assert all(e["is_potential_only"] is False for e in configured)
+        for edge in potential:
+            assert edge["source_id"] in node_ids
+            assert edge["target_id"] in node_ids
+            assert edge["is_potential_only"] is True
+            assert "reachability" in edge["label"].lower()
+            assert "not proven compromise" in edge["label"].lower()
+
+    def test_graph_bounds_enforce_truncation_and_emit_notes(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(demo_routes, "_MAX_GRAPH_NODES", 5)
+        monkeypatch.setattr(demo_routes, "_MAX_GRAPH_EDGES", 4)
+
+        res = client.post("/api/v1/demo/scenarios/SCENARIO_6/run")
+        assert res.status_code == 200
+        body = res.json()
+        graph = body["graph"]
+        assert graph["truncated"] is True
+        assert len(graph["nodes"]) == 5
+        assert len(graph["edges"]) == 4
+        assert body["truncated"] is True
+        assert any("graph.nodes truncated" in note for note in body["truncation_notes"])
+        assert any("graph.edges truncated" in note for note in body["truncation_notes"])

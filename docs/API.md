@@ -210,7 +210,7 @@ Approved IDs: `NORMAL_OPERATION`, `SCENARIO_1`, `SCENARIO_2`, `SCENARIO_3`, `SCE
 curl -s -X POST http://127.0.0.1:8000/api/v1/demo/scenarios/SCENARIO_6/run \
   -H "X-API-Key: <operator-key>"
 ```
-**Response (200 OK, abbreviated):**
+**Response (200 OK, abbreviated from actual `SCENARIO_6` execution):**
 ```json
 {
   "scenario_id": "SCENARIO_6",
@@ -218,27 +218,44 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/demo/scenarios/SCENARIO_6/run \
   "description": "Multi-hop graph propagation toward sensitive assets with selective containment recommendation.",
   "synthetic_only": true,
   "persisted_to_db": false,
-  "events_count": 7,
-  "denied_actions_count": 3,
-  "signals_count": 7,
+  "events_count": 4,
+  "denied_actions_count": 2,
+  "signals_count": 13,
   "suspicious_behavior_detected": true,
   "primary_source_id": "agent-research",
   "threat_sources_count": 1,
   "risk_level": "CRITICAL",
-  "risk_score": 100.0,
-  "propagation_paths_count": 10,
+  "risk_score": 89.5,
+  "propagation_paths_count": 5,
   "containment": {
     "plan_id": "plan-...",
     "status": "RECOMMENDED",
-    "primary_action": "RESTRICT_RELATIONSHIP",
+    "primary_action": "REVOKE_TOOL",
     "requires_approval": true,
     "is_executed": false
   },
-  "triggered_rule_ids": ["DET-001", "DET-003", "DET-004", "DET-008", "DET-009"],
+  "triggered_rule_ids": [
+    "DET-001",
+    "DET-003",
+    "DET-004",
+    "DET-005",
+    "DET-007",
+    "DET-008",
+    "DET-009"
+  ],
+  "graph": {
+    "nodes_count": 14,
+    "edges_count": 16,
+    "configured_edges_count": 11,
+    "potential_path_edges_count": 5,
+    "edge_semantics_note": "Configured relationships represent static policy topology. Potential attack path edges represent analytical reachability bounds only and do not prove agent compromise or exploitation.",
+    "truncated": false
+  },
   "limitations": [
     "Controlled simulation prototype: no real external systems or network targets were contacted.",
     "Selective containment plans are strictly non-executable recommendations requiring human operator approval.",
-    "Graph propagation traversal calculates reachability bounds; it does not confirm agent compromise or exploitation."
+    "Graph propagation traversal calculates reachability bounds; it does not confirm agent compromise or exploitation.",
+    "Clock advancement reflects discrete simulation ticks, not wall-clock durations."
   ],
   "truncated": false,
   "truncation_notes": []

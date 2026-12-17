@@ -25,6 +25,9 @@ from app.api.schemas.demo import (
     DemoContainmentRecommendationSummary,
     DemoContainmentSummary,
     DemoEvidenceItem,
+    DemoGraphEdge,
+    DemoGraphNode,
+    DemoGraphSummary,
     DemoIncidentSummary,
     DemoPropagationPathSummary,
     DemoScenarioListResponse,
@@ -35,7 +38,12 @@ from app.api.schemas.demo import (
 from app.api.security import AuthenticatedPrincipal, require_operator, require_reader
 from app.common.enums import AuthDecision
 from app.simulation.runner import ScenarioRunResult, ScenarioRunner
-from app.simulation.scenarios import CANONICAL_SCENARIO_NAMES, SCENARIO_METADATA
+from app.simulation.scenarios import (
+    CANONICAL_SCENARIO_NAMES,
+    SCENARIO_METADATA,
+    build_scenario_6_environment,
+)
+from app.simulation.setup import build_default_environment
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +60,8 @@ _MAX_INCIDENTS = 10
 _MAX_RECOMMENDATIONS = 10
 _MAX_NODES = 20
 _MAX_SOURCES = 10
+_MAX_GRAPH_NODES = 50
+_MAX_GRAPH_EDGES = 100
 
 _T = TypeVar("_T")
 
@@ -67,6 +77,127 @@ def _bound_list(
         return list(items)
     truncation_notes.append(f"{label} truncated from {len(items)} to {limit} items.")
     return list(items[:limit])
+
+
+def _build_demo_graph(
+    scenario_id: str,
+    result: ScenarioRunResult,
+    truncation_notes: list[str],
+) -> DemoGraphSummary:
+    """Build a bounded, typed topology and potential-reachability graph for Streamlit."""
+    sim_env = (
+        build_scenario_6_environment()
+        if scenario_id == "SCENARIO_6"
+        else build_default_environment()
+    )
+
+    all_nodes: list[DemoGraphNode] = []
+    for agent in sim_env.agents:
+        all_nodes.append(
+            DemoGraphNode(
+                node_id=agent.id,
+                name=agent.name,
+                node_type="AGENT",
+                status=str(agent.status.value if hasattr(agent.status, "value") else agent.status),
+                sensitivity=getattr(agent, "sensitivity", None),
+                is_primary_source=(agent.id == result.primary_source_id),
+            )
+        )
+    for tool in sim_env.tools:
+        all_nodes.append(
+            DemoGraphNode(
+                node_id=tool.id,
+                name=tool.name,
+                node_type="TOOL",
+                status=str(tool.status.value if hasattr(tool.status, "value") else tool.status),
+                sensitivity=getattr(tool, "sensitivity", None),
+                is_primary_source=False,
+            )
+        )
+    for service in sim_env.services:
+        all_nodes.append(
+            DemoGraphNode(
+                node_id=service.id,
+                name=service.name,
+                node_type="SERVICE",
+                status=str(service.status.value if hasattr(service.status, "value") else service.status),
+                sensitivity=getattr(service, "sensitivity", None),
+                is_primary_source=False,
+            )
+        )
+    for resource in sim_env.resources:
+        all_nodes.append(
+            DemoGraphNode(
+                node_id=resource.id,
+                name=resource.name,
+                node_type="RESOURCE",
+                status=str(resource.status.value if hasattr(resource.status, "value") else resource.status),
+                sensitivity=getattr(resource, "sensitivity", None),
+                is_primary_source=False,
+            )
+        )
+
+    configured_edges: list[DemoGraphEdge] = []
+    for rel in sim_env.relationships:
+        rel_type_str = str(
+            rel.relationship_type.value
+            if hasattr(rel.relationship_type, "value")
+            else rel.relationship_type
+        )
+        configured_edges.append(
+            DemoGraphEdge(
+                edge_id=rel.id,
+                source_id=rel.source_id,
+                target_id=rel.target_id,
+                edge_kind="CONFIGURED_RELATIONSHIP",
+                relationship_type=rel_type_str,
+                label=f"CONFIGURED: {rel_type_str}",
+                enabled=bool(rel.enabled),
+                is_potential_only=False,
+            )
+        )
+
+    potential_edges: list[DemoGraphEdge] = []
+    seen_potential_pairs: set[tuple[str, str]] = set()
+    if result.propagation_result is not None:
+        for path in result.propagation_result.paths:
+            for idx in range(len(path.nodes) - 1):
+                pair = (path.nodes[idx], path.nodes[idx + 1])
+                if pair in seen_potential_pairs:
+                    continue
+                seen_potential_pairs.add(pair)
+                potential_edges.append(
+                    DemoGraphEdge(
+                        edge_id=f"potential:{pair[0]}->{pair[1]}",
+                        source_id=pair[0],
+                        target_id=pair[1],
+                        edge_kind="POTENTIAL_ATTACK_PATH_EDGE",
+                        relationship_type=None,
+                        label="POTENTIAL_ATTACK_PATH (reachability only; not proven compromise)",
+                        enabled=True,
+                        is_potential_only=True,
+                    )
+                )
+
+    all_edges = configured_edges + potential_edges
+    before_notes = len(truncation_notes)
+    bounded_nodes = _bound_list(
+        all_nodes, _MAX_GRAPH_NODES, "graph.nodes", truncation_notes
+    )
+    bounded_edges = _bound_list(
+        all_edges, _MAX_GRAPH_EDGES, "graph.edges", truncation_notes
+    )
+    graph_truncated = len(truncation_notes) > before_notes
+
+    return DemoGraphSummary(
+        nodes_count=len(all_nodes),
+        edges_count=len(all_edges),
+        configured_edges_count=len(configured_edges),
+        potential_path_edges_count=len(potential_edges),
+        nodes=bounded_nodes,
+        edges=bounded_edges,
+        truncated=graph_truncated,
+    )
 
 
 def _build_demo_response(
@@ -330,6 +461,7 @@ def _build_demo_response(
     )
 
     triggered_rule_ids = sorted({sig.rule_id for sig in result.signals})
+    graph_summary = _build_demo_graph(scenario_id, result, truncation_notes)
 
     return DemoScenarioRunResponse(
         scenario_id=scenario_id,
@@ -355,6 +487,7 @@ def _build_demo_response(
         preserved_healthy_nodes=preserved_healthy_nodes,
         triggered_rule_ids=triggered_rule_ids,
         key_evidence=key_evidence,
+        graph=graph_summary,
         limitations=list(result.limitations),
         truncated=len(truncation_notes) > 0,
         truncation_notes=truncation_notes,

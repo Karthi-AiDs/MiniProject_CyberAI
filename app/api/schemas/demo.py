@@ -157,6 +157,47 @@ class DemoSourceAnalysisSummary(BaseModel):
     is_executed: Literal[False] = False
 
 
+class DemoGraphNode(BaseModel):
+    """Typed node in the simulated topology graph for Streamlit visualization."""
+
+    node_id: str
+    name: str
+    node_type: str
+    status: str = "ACTIVE"
+    sensitivity: int | None = None
+    is_primary_source: bool = False
+
+
+class DemoGraphEdge(BaseModel):
+    """Typed directed edge distinguishing configured policy edges from potential attack paths."""
+
+    edge_id: str
+    source_id: str
+    target_id: str
+    edge_kind: Literal["CONFIGURED_RELATIONSHIP", "POTENTIAL_ATTACK_PATH_EDGE"]
+    relationship_type: str | None = None
+    label: str
+    enabled: bool = True
+    is_potential_only: bool = False
+
+
+class DemoGraphSummary(BaseModel):
+    """Bounded, typed topology and reachability graph for Streamlit rendering."""
+
+    nodes_count: int
+    edges_count: int
+    configured_edges_count: int
+    potential_path_edges_count: int
+    nodes: list[DemoGraphNode] = Field(default_factory=list)
+    edges: list[DemoGraphEdge] = Field(default_factory=list)
+    edge_semantics_note: str = (
+        "Configured relationships represent static policy topology. "
+        "Potential attack path edges represent analytical reachability bounds only "
+        "and do not prove agent compromise or exploitation."
+    )
+    truncated: bool = False
+
+
 class DemoScenarioRunResponse(BaseModel):
     """Frontend-friendly response for a single synthetic demo scenario run."""
 
@@ -191,6 +232,7 @@ class DemoScenarioRunResponse(BaseModel):
 
     triggered_rule_ids: list[str] = Field(default_factory=list)
     key_evidence: list[DemoEvidenceItem] = Field(default_factory=list)
+    graph: DemoGraphSummary | None = None
     limitations: list[str] = Field(default_factory=list)
 
     truncated: bool = False
