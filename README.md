@@ -8,7 +8,17 @@ CyberSentinel observes runtime interactions between autonomous agents, represent
 
 > **Do not simply detect the compromised agent. Understand where the threat can propagate and contain the smallest dangerous boundary while preserving the largest safe region.**
 
-## Quick Start
+## Quick Start (One-Command Demo)
+
+```powershell
+# Install backend and frontend dependencies (first time only)
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r frontend/requirements.txt
+
+# Launch FastAPI (http://127.0.0.1:8000) and Streamlit UI (http://127.0.0.1:8501)
+.\start_demo.ps1   # or double-click start_demo.bat
+```
+
+## Quick Start (Manual)
 
 ```bash
 # Install dependencies
