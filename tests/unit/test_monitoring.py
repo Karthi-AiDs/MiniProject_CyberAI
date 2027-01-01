@@ -15,16 +15,15 @@ from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 
 from app.common.enums import NodeType, EventStatus
-from app.common.errors import EntityNotFoundError
 from app.models.event import RuntimeEvent
 from app.monitoring.event_store import EventStore
 from app.monitoring.ingestion import EventIngestion, ValidationResult
 from app.monitoring.monitor import RuntimeMonitor
-from app.simulation.environment import SimulationEnvironment
 from app.simulation.setup import (
     build_default_environment,
-    PLANNER_ID, RESEARCH_ID, ANALYSIS_ID, FINANCE_ID,
-    SEARCH_TOOL_ID, KNOWLEDGE_API_ID, KNOWLEDGE_DB_ID,
+    PLANNER_ID,
+    RESEARCH_ID,
+    SEARCH_TOOL_ID,
 )
 
 

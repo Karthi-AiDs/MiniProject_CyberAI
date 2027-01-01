@@ -17,7 +17,6 @@ Non-responsibilities:
 
 from app.graph.engine import SecurityGraph
 from app.simulation.environment import SimulationEnvironment
-from app.monitoring.event_store import EventStore
 from app.monitoring.monitor import RuntimeMonitor
 from app.models.event import RuntimeEvent
 

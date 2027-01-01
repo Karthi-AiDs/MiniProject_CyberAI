@@ -15,7 +15,6 @@ Key Principles:
 """
 
 from typing import Any
-from uuid import uuid4
 
 from app.common.enums import EdgeKind
 from app.common.errors import EntityNotFoundError, ValidationError

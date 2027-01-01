@@ -17,12 +17,12 @@ import json
 import pytest
 from unittest.mock import patch
 
-from app.common.enums import AuthDecision, RiskLevel
+from app.common.enums import RiskLevel
 from app.detection.errors import DetectionRuleExecutionError
 from app.detection.engine import DetectionEngine
 from app.evaluation.evaluator import EvaluationEngine
 from app.evaluation.cases import get_case_definition
-from app.simulation.runner import ScenarioRunner, ScenarioRunResult
+from app.simulation.runner import ScenarioRunner
 
 
 class TestEndToEndSecurityPipeline:

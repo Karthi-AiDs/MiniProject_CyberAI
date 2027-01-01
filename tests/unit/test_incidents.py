@@ -28,27 +28,16 @@ from pydantic import ValidationError
 
 from app.common.enums import (
     ContainmentAction,
-    EventStatus,
     NodeType,
     RiskLevel,
     SignalCategory,
 )
 from app.incidents.config import IncidentConfig
 from app.incidents.engine import IncidentCorrelationEngine
-from app.incidents.models import (
-    CorrelatedIncident,
-    IncidentCorrelationRequest,
-    IncidentCorrelationResult,
-    TimelineEntry,
-)
 from app.models.attack_path import AttackPath
-from app.models.blast_radius import BlastRadius
-from app.models.containment import ContainmentRecommendation
 from app.containment.models import ContainmentPlan, ProposedContainmentAction
 from app.models.event import RuntimeEvent
-from app.models.risk import RiskAssessment
 from app.models.signal import SecuritySignal
-from app.propagation.models import PropagationResult
 from app.risk.models import RiskAssessmentResult
 from app.blast_radius.models import BlastRadiusResult
 from app.simulation.scenarios import run_scenario
@@ -56,15 +45,10 @@ from app.simulation.setup import (
     build_default_environment,
     PLANNER_ID,
     RESEARCH_ID,
-    ANALYSIS_ID,
     FINANCE_ID,
     SEARCH_TOOL_ID,
-    ANALYSIS_TOOL_ID,
-    KNOWLEDGE_API_ID,
     FINANCE_API_ID,
-    KNOWLEDGE_DB_ID,
     FINANCIAL_DB_ID,
-    CREDENTIAL_STORE_ID,
 )
 
 

@@ -17,24 +17,14 @@ Tests cover:
 
 import json
 import pytest
-from datetime import datetime, timezone
 from pydantic import ValidationError as PydanticValidationError
 
-from app.common.enums import (
-    AgentType, AgentStatus, NodeType, RelationshipType, BaselineProvenance,
-)
-from app.common.errors import (
-    EntityNotFoundError, DuplicateEntityError, ValidationError,
-)
+from app.common.enums import BaselineProvenance
+from app.common.errors import EntityNotFoundError, DuplicateEntityError
 from app.models.agent import Agent
-from app.models.baseline import (
-    AgentBehaviorProfile, FrequencyLimit, InteractionPattern,
-)
-from app.baseline.builder import (
-    build_profiles_from_environment, build_default_profiles,
-)
+from app.models.baseline import AgentBehaviorProfile, FrequencyLimit
+from app.baseline.builder import build_profiles_from_environment
 from app.baseline.service import BaselineService
-from app.simulation.environment import SimulationEnvironment
 from app.simulation.setup import (
     build_default_environment,
     PLANNER_ID, RESEARCH_ID, ANALYSIS_ID, FINANCE_ID,

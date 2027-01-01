@@ -6,7 +6,6 @@ Reuses Phase 8 propagation engine to ensure zero duplicate traversals, and maint
 complete separation from Phase 9 threat risk scoring.
 """
 
-from typing import Any
 from uuid import uuid4
 
 from app.common.errors import EntityNotFoundError, ValidationError

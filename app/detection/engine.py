@@ -10,7 +10,6 @@ Produces structured SecuritySignal findings without mutating graph topology,
 runtime events, baselines, or authorization results.
 """
 
-from typing import Any
 from bisect import bisect_right
 
 from app.common.enums import SignalCategory

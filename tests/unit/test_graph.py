@@ -14,12 +14,15 @@ Tests cover:
 
 import json
 import pytest
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.common.enums import (
-    NodeType, NodeStatus, AgentType, AgentStatus,
-    RelationshipType, EdgeKind, EventStatus,
+    NodeType,
+    AgentType,
+    RelationshipType,
+    EdgeKind,
+    EventStatus,
 )
 from app.common.errors import (
     EntityNotFoundError, DuplicateEntityError, GraphError,

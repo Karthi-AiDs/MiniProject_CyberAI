@@ -17,34 +17,22 @@ Comprehensive test suite verifying:
 """
 
 import json
-from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app.common.enums import (
-    AuthDecision,
-    ContainmentAction,
-    NodeType,
-    RelationshipType,
-    RiskLevel,
-)
+from app.common.enums import AuthDecision, ContainmentAction, NodeType
 from app.propagation.config import PropagationMode
 from app.main import create_app
-from app.models.event import RuntimeEvent
 from app.persistence.config import PersistenceConfig
 from app.persistence.database import DatabaseManager
 from app.persistence.repositories.analysis_repo import AnalysisResultRepository
 from app.persistence.repositories.event_repo import EventRepository
 from app.persistence.repositories.incident_repo import IncidentRepository
 from app.persistence.repositories.signal_repo import SignalRepository
-from app.simulation.environment import SimulationEnvironment
 from app.simulation.runner import ScenarioRunResult, ScenarioRunner, main
 from app.simulation.scenarios import (
     CANONICAL_SCENARIO_NAMES,
-    SCENARIO_METADATA,
     SCENARIOS,
-    build_scenario_6_environment,
-    ensure_scenario_6_topology,
     get_scenario_metadata,
     list_scenarios,
     run_scenario,
@@ -56,13 +44,8 @@ from app.simulation.setup import (
     CREDENTIAL_STORE_ID,
     DATABASE_TOOL_ID,
     FINANCE_API_ID,
-    FINANCE_ID,
     FINANCIAL_DB_ID,
-    KNOWLEDGE_API_ID,
-    KNOWLEDGE_DB_ID,
-    PLANNER_ID,
     RESEARCH_ID,
-    SEARCH_TOOL_ID,
     build_default_environment,
 )
 

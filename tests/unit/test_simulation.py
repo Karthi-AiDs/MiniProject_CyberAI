@@ -20,8 +20,11 @@ import pytest
 from datetime import datetime, timezone
 
 from app.common.enums import (
-    AgentType, AgentStatus, NodeType, NodeStatus,
-    RelationshipType, EventStatus,
+    AgentType,
+    AgentStatus,
+    NodeType,
+    RelationshipType,
+    EventStatus,
 )
 from app.common.errors import EntityNotFoundError, DuplicateEntityError
 from app.models.agent import Agent
@@ -33,14 +36,27 @@ from app.models.event import RuntimeEvent
 from app.simulation.environment import SimulationEnvironment
 from app.simulation.setup import (
     build_default_environment,
-    PLANNER_ID, RESEARCH_ID, ANALYSIS_ID, FINANCE_ID,
-    SEARCH_TOOL_ID, ANALYSIS_TOOL_ID, ADMIN_TOOL_ID, DATABASE_TOOL_ID,
-    KNOWLEDGE_API_ID, FINANCE_API_ID, NOTIFICATION_ID,
-    KNOWLEDGE_DB_ID, FINANCIAL_DB_ID, CREDENTIAL_STORE_ID,
-    REL_PLANNER_RESEARCH_ID, REL_RESEARCH_SEARCH_ID,
-    REL_SEARCH_KNOWLEDGE_API_ID, REL_KNOWLEDGE_API_DB_ID,
-    REL_ANALYSIS_TOOL_ID, REL_FINANCE_API_REL_ID, REL_FINANCE_API_DB_ID,
-    REL_PLANNER_ANALYSIS_ID, REL_PLANNER_FINANCE_ID,
+    PLANNER_ID,
+    RESEARCH_ID,
+    ANALYSIS_ID,
+    FINANCE_ID,
+    SEARCH_TOOL_ID,
+    ANALYSIS_TOOL_ID,
+    ADMIN_TOOL_ID,
+    DATABASE_TOOL_ID,
+    KNOWLEDGE_API_ID,
+    FINANCE_API_ID,
+    NOTIFICATION_ID,
+    KNOWLEDGE_DB_ID,
+    FINANCIAL_DB_ID,
+    CREDENTIAL_STORE_ID,
+    REL_PLANNER_RESEARCH_ID,
+    REL_RESEARCH_SEARCH_ID,
+    REL_SEARCH_KNOWLEDGE_API_ID,
+    REL_KNOWLEDGE_API_DB_ID,
+    REL_ANALYSIS_TOOL_ID,
+    REL_FINANCE_API_REL_ID,
+    REL_FINANCE_API_DB_ID,
 )
 from app.simulation.scenarios import run_normal_operation, run_scenario
 

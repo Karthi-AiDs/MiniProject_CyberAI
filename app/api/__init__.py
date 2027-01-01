@@ -18,6 +18,7 @@ from app.api.routes import (
     analysis_router,
     audit_router,
     containment_router,
+    demo_router,
     events_router,
     health_router,
     incidents_router,
@@ -42,4 +43,5 @@ __all__ = [
     "analysis_router",
     "containment_router",
     "audit_router",
+    "demo_router",
 ]

@@ -61,8 +61,8 @@ app/
 ├── blast_radius/    # Impact assessment
 ├── containment/     # Selective containment engine
 ├── incidents/       # Incident correlation
-├── audit/           # Immutable audit trail
 ├── simulation/      # Attack scenarios & execution runner
+├── evaluation/      # Evaluation cases & CLI
 ├── persistence/     # SQLite repositories
 └── api/             # FastAPI endpoints
 ```
@@ -78,5 +78,4 @@ app/
 
 ## Status
 
-- **Phases 1–15**: ✅ Complete (727 passing tests, 0 failures)
-- **Phase 16 — Automated Integration & False-Positive Suite**: Pending
+- **Phases 1–16 & Hardening H01–H08**: ✅ Complete (867 passing tests, 0 failures)

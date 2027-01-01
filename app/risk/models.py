@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from pydantic import BaseModel, Field
 
-from app.common.enums import RiskLevel
 from app.models.attack_path import AttackPath
 from app.models.authorization import AuthorizationResult
 from app.models.risk import RiskAssessment

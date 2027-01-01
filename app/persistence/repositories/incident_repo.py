@@ -8,7 +8,6 @@ junction table mapping, status updates, and relationship queries.
 from datetime import datetime, timezone
 import json
 import sqlite3
-from typing import cast
 
 from app.common.enums import AuditAction, IncidentStatus, RiskLevel
 from app.incidents.models import CorrelatedIncident

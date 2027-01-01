@@ -20,12 +20,9 @@ Separation of concerns:
   - It does NOT answer: "Is this malicious?" or "What is the risk?"
 """
 
-from datetime import datetime
 import networkx as nx
 
-from app.common.enums import (
-    NodeType, RelationshipType, EdgeKind, EventStatus,
-)
+from app.common.enums import NodeType, EdgeKind
 from app.common.errors import (
     EntityNotFoundError, DuplicateEntityError, GraphError,
 )

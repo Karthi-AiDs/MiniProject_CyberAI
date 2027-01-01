@@ -30,18 +30,14 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.authorization.config import AuthorizationConfig
 from app.authorization.service import AuthorizationRequest, AuthorizationResult, AuthorizationService
 from app.baseline.service import BaselineService
-from app.blast_radius.engine import BlastRadiusEngine
 from app.blast_radius.models import BlastRadius, BlastRadiusResult
 from app.common.enums import AuthDecision, NodeType, RelationshipType
 from app.common.errors import CyberSentinelError
-from app.containment.engine import ContainmentEngine
 from app.containment.models import ContainmentPlan
 from app.detection.engine import DetectionEngine
 from app.graph.builder import GraphBuilder
-from app.incidents.engine import IncidentCorrelationEngine
 from app.incidents.models import CorrelatedIncident, IncidentCorrelationResult
 from app.models.event import RuntimeEvent
 from app.models.signal import SecuritySignal
@@ -59,7 +55,6 @@ from app.simulation.analysis import (
 from app.simulation.environment import SimulationEnvironment
 from app.simulation.scenarios import (
     CANONICAL_SCENARIO_NAMES,
-    SCENARIO_METADATA,
     build_scenario_6_environment,
     get_scenario_metadata,
     run_scenario,

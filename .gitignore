@@ -37,3 +37,6 @@ build/
 
 # Logs
 *.log
+
+# Local deliberation artifacts
+.court/

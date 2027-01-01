@@ -11,7 +11,6 @@ Comprehensive unit and integration tests for SQLite persistence:
 
 from datetime import datetime, timezone
 import json
-import sqlite3
 from typing import Generator
 import pytest
 
@@ -31,7 +30,6 @@ from app.models.attack_path import AttackPath
 from app.models.audit import AuditRecord
 from app.models.event import RuntimeEvent
 from app.models.incident import Incident
-from app.models.risk import RiskAssessment
 from app.models.signal import SecuritySignal
 from app.persistence.config import PersistenceConfig
 from app.persistence.database import DatabaseManager

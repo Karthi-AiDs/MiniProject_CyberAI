@@ -33,7 +33,6 @@ Consumer Interface:
 """
 
 from typing import Protocol, Callable
-from datetime import datetime, timezone
 
 from app.common.enums import NodeType, EventStatus
 from app.common.errors import EntityNotFoundError

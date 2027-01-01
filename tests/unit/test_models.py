@@ -13,7 +13,7 @@ Tests cover:
 """
 
 import pytest
-from datetime import datetime, timezone
+from datetime import timezone
 from uuid import UUID
 from pydantic import ValidationError
 
@@ -25,10 +25,10 @@ from app.common.enums import (
 )
 from app.models.agent import Agent, AgentCreate, AgentUpdate
 from app.models.tool import Tool, ToolCreate
-from app.models.service import Service, ServiceCreate
-from app.models.resource import Resource, ResourceCreate
+from app.models.service import Service
+from app.models.resource import Resource
 from app.models.relationship import Relationship, RelationshipCreate
-from app.models.event import RuntimeEvent, RuntimeEventCreate
+from app.models.event import RuntimeEvent
 from app.models.signal import SecuritySignal
 from app.models.attack_path import AttackPath
 from app.models.blast_radius import BlastRadius

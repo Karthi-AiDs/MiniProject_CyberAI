@@ -12,10 +12,7 @@ assess blast radius, or recommend containment.
 from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 
-from app.common.enums import (
-    AgentType, AgentStatus, NodeType, NodeStatus,
-    RelationshipType, EventStatus,
-)
+from app.common.enums import NodeType, EventStatus
 from app.common.errors import EntityNotFoundError, DuplicateEntityError
 from app.models.agent import Agent
 from app.models.tool import Tool

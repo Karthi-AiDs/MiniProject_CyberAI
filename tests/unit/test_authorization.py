@@ -28,33 +28,43 @@ Tests cover:
 
 import json
 import pytest
-from datetime import datetime, timezone
 from pydantic import ValidationError as PydanticValidationError
 
 from app.common.enums import (
-    AuthDecision, AuthRuleId, AgentStatus, NodeStatus, Permission,
-    NodeType, AgentType, RelationshipType, EdgeKind,
+    AuthDecision,
+    AuthRuleId,
+    AgentStatus,
+    NodeStatus,
+    Permission,
+    NodeType,
+    AgentType,
+    RelationshipType,
 )
 from app.models.agent import Agent
 from app.models.tool import Tool
 from app.models.service import Service
-from app.models.resource import Resource
 from app.models.relationship import Relationship
 from app.models.event import RuntimeEvent
-from app.models.authorization import AuthorizationRequest, AuthorizationResult
+from app.models.authorization import AuthorizationRequest
 from app.authorization.config import AuthorizationConfig
-from app.authorization.service import AuthorizationService, ACTION_PERMISSION_MAP
+from app.authorization.service import AuthorizationService
 from app.graph.engine import SecurityGraph
-from app.graph.builder import GraphBuilder
 from app.simulation.setup import (
     build_default_environment,
-    PLANNER_ID, RESEARCH_ID, ANALYSIS_ID, FINANCE_ID,
-    SEARCH_TOOL_ID, ANALYSIS_TOOL_ID, ADMIN_TOOL_ID, DATABASE_TOOL_ID,
-    KNOWLEDGE_API_ID, FINANCE_API_ID, NOTIFICATION_ID,
-    KNOWLEDGE_DB_ID, FINANCIAL_DB_ID, CREDENTIAL_STORE_ID,
-    REL_PLANNER_RESEARCH_ID, REL_PLANNER_ANALYSIS_ID, REL_PLANNER_FINANCE_ID,
-    REL_RESEARCH_SEARCH_ID, REL_ANALYSIS_TOOL_ID,
-    REL_FINANCE_API_REL_ID, REL_FINANCE_API_DB_ID,
+    PLANNER_ID,
+    RESEARCH_ID,
+    ANALYSIS_ID,
+    FINANCE_ID,
+    SEARCH_TOOL_ID,
+    ANALYSIS_TOOL_ID,
+    ADMIN_TOOL_ID,
+    DATABASE_TOOL_ID,
+    KNOWLEDGE_API_ID,
+    FINANCE_API_ID,
+    KNOWLEDGE_DB_ID,
+    CREDENTIAL_STORE_ID,
+    REL_PLANNER_RESEARCH_ID,
+    REL_RESEARCH_SEARCH_ID,
 )
 
 

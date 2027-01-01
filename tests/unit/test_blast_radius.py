@@ -21,9 +21,7 @@ Tests cover:
 17. Normal-operation behavior consistent with documented expectations.
 """
 
-from datetime import datetime, timezone
 import pytest
-from pydantic import ValidationError as PydanticValidationError
 
 from app.common.enums import (
     AgentType,
@@ -45,11 +43,7 @@ from app.propagation.engine import PropagationEngine
 from app.risk.engine import RiskEngine
 from app.blast_radius.config import BlastRadiusConfig
 from app.blast_radius.engine import BlastRadiusEngine
-from app.blast_radius.models import (
-    BlastRadiusRequest,
-    BlastRadiusResult,
-    SensitiveTargetExposure,
-)
+from app.blast_radius.models import BlastRadiusRequest
 from app.simulation.scenarios import run_scenario
 from app.simulation.setup import (
     build_default_environment,
@@ -58,7 +52,6 @@ from app.simulation.setup import (
     ANALYSIS_ID,
     FINANCE_ID,
     SEARCH_TOOL_ID,
-    ANALYSIS_TOOL_ID,
     KNOWLEDGE_API_ID,
     FINANCE_API_ID,
     KNOWLEDGE_DB_ID,

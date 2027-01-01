@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from app.models.attack_path import AttackPath
 from app.models.blast_radius import BlastRadius
-from app.models.containment import ContainmentRecommendation
 from app.models.event import RuntimeEvent
 from app.models.incident import Incident
 from app.models.risk import RiskAssessment

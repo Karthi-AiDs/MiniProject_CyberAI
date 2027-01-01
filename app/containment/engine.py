@@ -10,8 +10,6 @@ This engine is recommendation-only. It NEVER executes containment actions,
 modifies the graph, or alters simulation state.
 """
 
-from datetime import datetime, timezone
-from uuid import uuid4
 
 from app.common.enums import ContainmentAction, EdgeKind, NodeType
 from app.common.errors import EntityNotFoundError

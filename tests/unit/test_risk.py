@@ -18,7 +18,6 @@ Tests cover:
 14. Normal-operation inputs remaining consistent with the documented risk policy.
 """
 
-from datetime import datetime, timezone
 import pytest
 from pydantic import ValidationError
 
@@ -37,11 +36,7 @@ from app.propagation.engine import PropagationEngine
 from app.propagation.models import PropagationResult
 from app.risk.config import RiskConfig
 from app.risk.engine import RiskEngine
-from app.risk.models import (
-    RiskAssessmentRequest,
-    RiskAssessmentResult,
-    RiskFactorContribution,
-)
+from app.risk.models import RiskAssessmentResult, RiskFactorContribution
 from app.simulation.scenarios import run_scenario
 from app.simulation.setup import (
     build_default_environment,

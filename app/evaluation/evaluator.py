@@ -22,7 +22,6 @@ Computes statistical confusion matrix metrics across dual classification criteri
 from __future__ import annotations
 
 import time
-from typing import Any
 
 from app.authorization.service import (
     AuthorizationRequest,
@@ -40,7 +39,6 @@ from app.evaluation.cases import (
 from app.evaluation.models import (
     CaseEvaluationResult,
     ConfusionMatrixMetrics,
-    EvaluationCase,
     EvaluationLabel,
     EvaluationSuiteResult,
 )

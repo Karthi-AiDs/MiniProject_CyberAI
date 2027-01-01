@@ -16,7 +16,7 @@ import hmac
 import math
 import threading
 import time
-from typing import Any, Callable
+from typing import Callable
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse

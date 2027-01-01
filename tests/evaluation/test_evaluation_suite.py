@@ -22,12 +22,7 @@ from app.evaluation.cases import (
 )
 from app.evaluation.cli import main as evaluation_cli_main
 from app.evaluation.evaluator import EvaluationEngine
-from app.evaluation.models import (
-    ConfusionMatrixMetrics,
-    EvaluationCase,
-    EvaluationLabel,
-    EvaluationSuiteResult,
-)
+from app.evaluation.models import ConfusionMatrixMetrics, EvaluationLabel, EvaluationSuiteResult
 
 
 class TestConfusionMatrixMetrics:

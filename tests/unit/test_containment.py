@@ -22,7 +22,6 @@ Tests cover:
 18. Regression compatibility with all existing phases.
 """
 
-from datetime import datetime, timezone
 import pytest
 from pydantic import ValidationError
 
@@ -35,17 +34,10 @@ from app.common.enums import (
 from app.common.errors import EntityNotFoundError
 from app.containment.config import ContainmentConfig
 from app.containment.engine import ContainmentEngine
-from app.containment.models import (
-    ContainmentPlan,
-    ContainmentRequest,
-    ProposedContainmentAction,
-)
+from app.containment.models import ContainmentPlan, ContainmentRequest
 from app.graph.builder import GraphBuilder
 from app.models.authorization import AuthorizationResult
-from app.models.event import RuntimeEvent
-from app.models.risk import RiskAssessment
 from app.models.signal import SecuritySignal
-from app.propagation.config import PropagationMode
 from app.propagation.engine import PropagationEngine
 from app.propagation.models import PropagationRequest
 from app.risk.engine import RiskEngine

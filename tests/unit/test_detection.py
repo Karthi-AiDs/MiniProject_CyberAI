@@ -11,7 +11,6 @@ Tests cover:
 
 import pytest
 from datetime import datetime, timezone, timedelta
-from uuid import uuid4
 
 from app.common.enums import (
     NodeType,
@@ -23,12 +22,10 @@ from app.common.enums import (
 from app.models.event import RuntimeEvent
 from app.models.signal import SecuritySignal
 from app.models.authorization import AuthorizationRequest, AuthorizationResult
-from app.models.baseline import AgentBehaviorProfile, FrequencyLimit
 from app.simulation.setup import build_default_environment
 from app.graph.builder import GraphBuilder
 from app.baseline.service import BaselineService
 from app.authorization.service import AuthorizationService
-from app.authorization.config import AuthorizationConfig
 from app.detection.config import DetectionConfig
 from app.detection.rules import (
     BaseDetectionRule,
@@ -43,7 +40,7 @@ from app.detection.rules import (
     BehaviorDeviationRule,
     SuspiciousRelationshipRule,
 )
-from app.detection.engine import DetectionEngine, build_default_rules
+from app.detection.engine import DetectionEngine
 from app.detection.errors import DetectionRuleExecutionError
 from app.simulation.scenarios import SCENARIOS
 
