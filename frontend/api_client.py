@@ -59,3 +59,45 @@ def run_scenario(api_url: str, api_key: str, scenario_id: str) -> dict[str, Any]
     )
     resp.raise_for_status()
     return dict(resp.json())
+
+
+def submit_containment_decision(
+    api_url: str,
+    api_key: str,
+    *,
+    scenario_id: str,
+    plan_id: str | None,
+    action_summary: str,
+    decision: str,
+    note: str = "",
+) -> dict[str, Any]:
+    resp = requests.post(
+        f"{api_url}/api/v1/demo/containment/decision",
+        headers=_headers(api_key),
+        json={
+            "scenario_id": scenario_id,
+            "plan_id": plan_id,
+            "action_summary": action_summary,
+            "decision": decision,
+            "note": note,
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    return dict(resp.json())
+
+
+def fetch_containment_decisions(
+    api_url: str,
+    api_key: str,
+    scenario_id: str | None = None,
+) -> list[dict[str, Any]]:
+    params = {"scenario_id": scenario_id} if scenario_id else None
+    resp = requests.get(
+        f"{api_url}/api/v1/demo/containment/decisions",
+        headers=_headers(api_key),
+        params=params,
+        timeout=15,
+    )
+    resp.raise_for_status()
+    return list(resp.json().get("decisions", []))

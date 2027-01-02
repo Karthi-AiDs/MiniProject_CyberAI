@@ -8,8 +8,11 @@ containment invariants, bounded serialization, and explicit truncation notices.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
+
+from app.common.enums import ApprovalStatus
 
 
 class DemoScenarioSummary(BaseModel):
@@ -198,6 +201,17 @@ class DemoGraphSummary(BaseModel):
     truncated: bool = False
 
 
+class DemoAnomalySummary(BaseModel):
+    """Advisory offline IsolationForest anomaly summary for a demo run."""
+
+    detector: str = "IsolationForest"
+    flagged: bool = False
+    anomaly_score: float = 0.0
+    flagged_events_count: int = 0
+    feature_deviations: list[str] = Field(default_factory=list)
+    signals: list[DemoEvidenceItem] = Field(default_factory=list)
+
+
 class DemoScenarioRunResponse(BaseModel):
     """Frontend-friendly response for a single synthetic demo scenario run."""
 
@@ -232,8 +246,57 @@ class DemoScenarioRunResponse(BaseModel):
 
     triggered_rule_ids: list[str] = Field(default_factory=list)
     key_evidence: list[DemoEvidenceItem] = Field(default_factory=list)
+    anomaly: DemoAnomalySummary | None = None
     graph: DemoGraphSummary | None = None
     limitations: list[str] = Field(default_factory=list)
 
     truncated: bool = False
     truncation_notes: list[str] = Field(default_factory=list)
+
+
+class DemoContainmentDecisionRequest(BaseModel):
+    """Strict request schema for recording an operator containment approval decision."""
+
+    scenario_id: str = Field(..., min_length=1, max_length=100)
+    plan_id: str | None = Field(default=None, max_length=128)
+    action_summary: str = Field(..., min_length=1, max_length=500)
+    decision: Literal["APPROVED", "REJECTED"]
+    note: str = Field(default="", max_length=1000)
+
+    model_config = {"extra": "forbid"}
+
+
+class DemoContainmentDecisionRecord(BaseModel):
+    """Persisted operator approval/rejection record with advisory-only invariants."""
+
+    decision_id: str
+    scenario_id: str
+    plan_id: str | None = None
+    action_summary: str
+    approval_status: ApprovalStatus
+    decided_by: str
+    decided_at: datetime
+    note: str = ""
+    requires_approval: Literal[True] = True
+    is_executed: Literal[False] = False
+
+    @field_validator("requires_approval", mode="before")
+    @classmethod
+    def _enforce_requires_approval(cls, value: Any) -> Literal[True]:
+        if value is not True:
+            raise ValueError("requires_approval must strictly be True.")
+        return True
+
+    @field_validator("is_executed", mode="before")
+    @classmethod
+    def _enforce_is_executed(cls, value: Any) -> Literal[False]:
+        if value is not False:
+            raise ValueError("is_executed must strictly be False.")
+        return False
+
+
+class DemoContainmentDecisionListResponse(BaseModel):
+    """List of persisted containment approval decisions."""
+
+    total: int
+    decisions: list[DemoContainmentDecisionRecord] = Field(default_factory=list)

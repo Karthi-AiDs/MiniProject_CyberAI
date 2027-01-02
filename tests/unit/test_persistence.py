@@ -91,26 +91,26 @@ class TestDatabaseLifecycleAndSchema:
 
         # Initial creation
         db1 = DatabaseManager(config)
-        assert db1.get_schema_version() == 2
+        assert db1.get_schema_version() == 3
         db1.close()
         assert db1.is_closed
 
         # Reopen existing database
         db2 = DatabaseManager(config)
-        assert db2.get_schema_version() == 2
+        assert db2.get_schema_version() == 3
         with db2.connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM schema_version")
             row = cursor.fetchone()
-            assert row[0] == 2  # V1 and V2 migration rows recorded once each
+            assert row[0] == 3  # V1, V2, and V3 migration rows recorded once each
         db2.close()
 
     def test_repeated_initialization_is_idempotent(self, temp_db: DatabaseManager):
         """Running initialize_schema multiple times must succeed without error or duplicate versions."""
         ver1 = temp_db.initialize_schema()
         ver2 = temp_db.initialize_schema()
-        assert ver1 == 2
-        assert ver2 == 2
+        assert ver1 == 3
+        assert ver2 == 3
         with temp_db.connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM schema_version WHERE version = 1")
@@ -119,7 +119,7 @@ class TestDatabaseLifecycleAndSchema:
     def test_in_memory_database_behavior(self, memory_db: DatabaseManager):
         """In-memory database retains tables and data across repository operations."""
         assert memory_db.config.is_memory
-        assert memory_db.get_schema_version() == 2
+        assert memory_db.get_schema_version() == 3
 
         repo = EventRepository(memory_db)
         event = RuntimeEvent(

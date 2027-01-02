@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import json
 import sqlite3
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 SCHEMA_V1_STATEMENTS = [
     # Schema version tracking
@@ -230,7 +230,27 @@ SCHEMA_V1_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_records(timestamp);",
     "CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_records(actor_id);",
     "CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_records(entity_id);",
-    "CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_records(action);"
+    "CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_records(action);",
+
+    # Containment Approval Decisions (V3)
+    """
+    CREATE TABLE IF NOT EXISTS containment_approval_decisions (
+        decision_id TEXT PRIMARY KEY,
+        scenario_id TEXT NOT NULL,
+        plan_id TEXT,
+        action_summary TEXT NOT NULL,
+        approval_status TEXT NOT NULL CHECK (approval_status IN ('PENDING', 'APPROVED', 'REJECTED')),
+        decided_by TEXT NOT NULL,
+        decided_at TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        requires_approval INTEGER NOT NULL DEFAULT 1 CHECK (requires_approval = 1),
+        is_executed INTEGER NOT NULL DEFAULT 0 CHECK (is_executed = 0)
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_approval_decisions_scenario ON containment_approval_decisions(scenario_id);",
+    "CREATE INDEX IF NOT EXISTS idx_approval_decisions_plan ON containment_approval_decisions(plan_id);",
+    "CREATE INDEX IF NOT EXISTS idx_approval_decisions_status ON containment_approval_decisions(approval_status);",
+    "CREATE INDEX IF NOT EXISTS idx_approval_decisions_decided_at ON containment_approval_decisions(decided_at);",
 ]
 
 
@@ -373,6 +393,64 @@ def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
         cursor.close()
 
 
+def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
+    """Create containment_approval_decisions table with advisory-only CHECK constraints."""
+    cursor = conn.cursor()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor.execute("SELECT MAX(version) FROM schema_version")
+        row = cursor.fetchone()
+        if row and row[0] is not None and int(row[0]) >= 3:
+            conn.rollback()
+            return
+
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS containment_approval_decisions (
+                decision_id TEXT PRIMARY KEY,
+                scenario_id TEXT NOT NULL,
+                plan_id TEXT,
+                action_summary TEXT NOT NULL,
+                approval_status TEXT NOT NULL CHECK (approval_status IN ('PENDING', 'APPROVED', 'REJECTED')),
+                decided_by TEXT NOT NULL,
+                decided_at TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                requires_approval INTEGER NOT NULL DEFAULT 1 CHECK (requires_approval = 1),
+                is_executed INTEGER NOT NULL DEFAULT 0 CHECK (is_executed = 0)
+            );
+            """
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_approval_decisions_scenario ON containment_approval_decisions(scenario_id);"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_approval_decisions_plan ON containment_approval_decisions(plan_id);"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_approval_decisions_status ON containment_approval_decisions(approval_status);"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_approval_decisions_decided_at ON containment_approval_decisions(decided_at);"
+        )
+
+        cursor.execute("PRAGMA integrity_check;")
+        ic_row = cursor.fetchone()
+        if not ic_row or ic_row[0] != "ok":
+            raise ValueError(f"SQLite integrity_check failed after V3 migration: {ic_row}.")
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cursor.execute(
+            "INSERT OR IGNORE INTO schema_version (version, applied_at, description) VALUES (?, ?, ?)",
+            (3, now_iso, "Add containment_approval_decisions table with advisory-only CHECK constraints"),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations idempotently.
 
@@ -398,6 +476,10 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
                     "INSERT OR IGNORE INTO schema_version (version, applied_at, description) VALUES (?, ?, ?)",
                     (2, now_iso, "Enforce SQLite CHECK constraints on containment_plans (H08)"),
                 )
+                cursor.execute(
+                    "INSERT OR IGNORE INTO schema_version (version, applied_at, description) VALUES (?, ?, ?)",
+                    (3, now_iso, "Add containment_approval_decisions table with advisory-only CHECK constraints"),
+                )
                 conn.commit()
             else:
                 conn.rollback()
@@ -410,6 +492,10 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
 
     if current_ver < 2:
         _migrate_v1_to_v2(conn)
+        current_ver = get_current_schema_version(conn)
+
+    if current_ver < 3:
+        _migrate_v2_to_v3(conn)
         current_ver = get_current_schema_version(conn)
 
     return current_ver

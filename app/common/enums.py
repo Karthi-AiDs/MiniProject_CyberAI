@@ -140,6 +140,13 @@ class ContainmentAction(str, Enum):
     ISOLATE_AGENT = "ISOLATE_AGENT"
 
 
+class ApprovalStatus(str, Enum):
+    """Lifecycle approval decision status for advisory containment plans."""
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
 # ──────────────────────────────────────────────
 # Authorization
 # ──────────────────────────────────────────────
@@ -185,6 +192,8 @@ class AuditAction(str, Enum):
     INCIDENT_CREATED = "INCIDENT_CREATED"
     INCIDENT_UPDATED = "INCIDENT_UPDATED"
     CONTAINMENT_RECOMMENDED = "CONTAINMENT_RECOMMENDED"
+    CONTAINMENT_APPROVED = "CONTAINMENT_APPROVED"
+    CONTAINMENT_REJECTED = "CONTAINMENT_REJECTED"
     CONTAINMENT_EXECUTED = "CONTAINMENT_EXECUTED"
 
 

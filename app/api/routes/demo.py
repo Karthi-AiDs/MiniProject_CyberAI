@@ -18,10 +18,15 @@ import logging
 import threading
 from typing import TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
+from app.api.dependencies import get_db
 from app.api.schemas.demo import (
+    DemoAnomalySummary,
     DemoBlastRadiusSummary,
+    DemoContainmentDecisionListResponse,
+    DemoContainmentDecisionRecord,
+    DemoContainmentDecisionRequest,
     DemoContainmentRecommendationSummary,
     DemoContainmentSummary,
     DemoEvidenceItem,
@@ -36,7 +41,12 @@ from app.api.schemas.demo import (
     DemoSourceAnalysisSummary,
 )
 from app.api.security import AuthenticatedPrincipal, require_operator, require_reader
-from app.common.enums import AuthDecision
+from app.common.enums import ApprovalStatus, AuthDecision
+from app.detection.anomaly import BehavioralAnomalyDetector
+from app.persistence.database import DatabaseManager
+from app.persistence.repositories.containment_approval_repo import (
+    ContainmentApprovalRepository,
+)
 from app.simulation.runner import ScenarioRunResult, ScenarioRunner
 from app.simulation.scenarios import (
     CANONICAL_SCENARIO_NAMES,
@@ -463,6 +473,44 @@ def _build_demo_response(
     triggered_rule_ids = sorted({sig.rule_id for sig in result.signals})
     graph_summary = _build_demo_graph(scenario_id, result, truncation_notes)
 
+    anomaly_env = (
+        build_scenario_6_environment()
+        if scenario_id == "SCENARIO_6"
+        else build_default_environment()
+    )
+    anomaly_result = BehavioralAnomalyDetector().analyze_events(
+        result.events, env=anomaly_env
+    )
+    anomaly_signals = [
+        DemoEvidenceItem(
+            kind="SIGNAL",
+            source_id=str(sig.evidence.get("source_id"))
+            if isinstance(sig.evidence, dict) and sig.evidence.get("source_id") is not None
+            else None,
+            target_id=str(sig.evidence.get("target_id"))
+            if isinstance(sig.evidence, dict) and sig.evidence.get("target_id") is not None
+            else None,
+            rule_id=sig.rule_id,
+            severity=str(sig.severity.value if hasattr(sig.severity, "value") else sig.severity),
+            title=f"{sig.rule_id} ({sig.category.value if hasattr(sig.category, 'value') else sig.category})",
+            description=sig.description,
+        )
+        for sig in _bound_list(
+            list(anomaly_result.signals),
+            _MAX_EVIDENCE,
+            "anomaly_signals",
+            truncation_notes,
+        )
+    ]
+    anomaly_summary = DemoAnomalySummary(
+        detector=anomaly_result.detector,
+        flagged=anomaly_result.flagged,
+        anomaly_score=anomaly_result.anomaly_score,
+        flagged_events_count=anomaly_result.flagged_events_count,
+        feature_deviations=list(anomaly_result.feature_deviations),
+        signals=anomaly_signals,
+    )
+
     return DemoScenarioRunResponse(
         scenario_id=scenario_id,
         title=title,
@@ -487,6 +535,7 @@ def _build_demo_response(
         preserved_healthy_nodes=preserved_healthy_nodes,
         triggered_rule_ids=triggered_rule_ids,
         key_evidence=key_evidence,
+        anomaly=anomaly_summary,
         graph=graph_summary,
         limitations=list(result.limitations),
         truncated=len(truncation_notes) > 0,
@@ -556,3 +605,50 @@ def run_demo_scenario(
         )
     finally:
         lock.release()
+
+
+@router.post(
+    "/containment/decision",
+    response_model=DemoContainmentDecisionRecord,
+    status_code=status.HTTP_201_CREATED,
+)
+def record_containment_decision(
+    payload: DemoContainmentDecisionRequest,
+    principal: AuthenticatedPrincipal = Depends(require_operator),
+    db: DatabaseManager = Depends(get_db),
+) -> DemoContainmentDecisionRecord:
+    """Persist an operator APPROVED/REJECTED containment decision atomically with audit."""
+    if payload.scenario_id not in _APPROVED_SCENARIO_SET:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown demo scenario '{payload.scenario_id}'.",
+        )
+
+    saved = ContainmentApprovalRepository(db).record_decision(
+        scenario_id=payload.scenario_id,
+        plan_id=payload.plan_id,
+        action_summary=payload.action_summary.strip(),
+        approval_status=ApprovalStatus(payload.decision),
+        decided_by=principal.actor_origin,
+        note=payload.note.strip(),
+    )
+    return DemoContainmentDecisionRecord.model_validate(saved.model_dump())
+
+
+@router.get(
+    "/containment/decisions",
+    response_model=DemoContainmentDecisionListResponse,
+)
+def list_containment_decisions(
+    scenario_id: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    _principal: AuthenticatedPrincipal = Depends(require_operator),
+    db: DatabaseManager = Depends(get_db),
+) -> DemoContainmentDecisionListResponse:
+    """List persisted containment approval decisions from SQLite (operator-only)."""
+    records = ContainmentApprovalRepository(db).list_decisions(
+        scenario_id=scenario_id,
+        limit=limit,
+    )
+    items = [DemoContainmentDecisionRecord.model_validate(r.model_dump()) for r in records]
+    return DemoContainmentDecisionListResponse(total=len(items), decisions=items)

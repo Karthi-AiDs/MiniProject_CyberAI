@@ -163,7 +163,7 @@ class TestSchemaV2AndSqlConstraints:
         _create_v1_database(str(db_file), insert_unsafe_row=False)
         db = DatabaseManager(PersistenceConfig(db_path=str(db_file), journal_mode="DELETE"))
         try:
-            assert db.get_schema_version() == 2
+            assert db.get_schema_version() == 3
             with db.connection() as conn:
                 with pytest.raises(sqlite3.IntegrityError):
                     conn.execute(
@@ -187,7 +187,7 @@ class TestSchemaV2AndSqlConstraints:
         db_file = tmp_path / "fresh_v2.db"
         db = DatabaseManager(PersistenceConfig(db_path=str(db_file), journal_mode="DELETE"))
         try:
-            assert db.get_schema_version() == CURRENT_SCHEMA_VERSION == 2
+            assert db.get_schema_version() == CURRENT_SCHEMA_VERSION == 3
             repo = AnalysisResultRepository(db)
             valid = ContainmentPlan(plan_id="plan-v2-ok", source_id="agent-research")
             repo.save_containment_plan(valid)
@@ -247,9 +247,9 @@ class TestSchemaV2AndSqlConstraints:
 
         db = DatabaseManager(PersistenceConfig(db_path=str(db_file), journal_mode="DELETE"))
         try:
-            assert db.get_schema_version() == 2
+            assert db.get_schema_version() == 3
             # Repeated init is idempotent
-            assert db.initialize_schema() == 2
+            assert db.initialize_schema() == 3
 
             loaded = AnalysisResultRepository(db).get_containment_plan("plan-v1-valid")
             assert loaded is not None
@@ -269,7 +269,7 @@ class TestSchemaV2AndSqlConstraints:
         # Restart persistence check
         db_reopened = DatabaseManager(PersistenceConfig(db_path=str(db_file), journal_mode="DELETE"))
         try:
-            assert db_reopened.get_schema_version() == 2
+            assert db_reopened.get_schema_version() == 3
             assert AnalysisResultRepository(db_reopened).get_containment_plan("plan-v1-valid") is not None
         finally:
             db_reopened.close()
@@ -309,7 +309,7 @@ class TestSchemaV2AndSqlConstraints:
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             versions = list(pool.map(lambda _: init_worker(), range(2)))
-        assert versions == [2, 2]
+        assert versions == [CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
 
 
 class TestSqliteConcurrencyAndAtomicity:

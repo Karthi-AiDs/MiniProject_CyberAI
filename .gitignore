@@ -40,3 +40,7 @@ build/
 
 # Local deliberation artifacts
 .court/
+
+# Web frontend build & dependencies
+web/node_modules/
+web/dist/
